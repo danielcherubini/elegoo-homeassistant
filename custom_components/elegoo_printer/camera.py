@@ -436,6 +436,18 @@ class ElegooVideoStreamLifecycle(ElegooPrinterEntity):
                 self._toggle_lock = lock
         return self._toggle_lock
 
+    async def _wait_for_video_toggle(self) -> None:
+        """
+        Wait until no enable/disable of this entry's video is in flight.
+
+        A viewer that joins while another one is still enabling the stream
+        must not read the stream URL before that enable has finished.
+        """
+        lock = self._video_toggle_lock()
+        if lock.locked():
+            async with lock:
+                pass
+
     def _is_over_capacity(self) -> bool:
         """Check if the printer is over capacity."""
         attrs = self._printer_client.printer_data.attributes
@@ -1174,8 +1186,10 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
         first_viewer = not self._has_active_viewers()
         self._active_mjpeg_streams += 1
         try:
-            if first_viewer:
+            if first_viewer or not self._stream_ready:
                 await self._ensure_stream_enabled()
+            else:
+                await self._wait_for_video_toggle()
             stream_url = await self._get_stream_url()
             if not stream_url:
                 return web.Response(
@@ -1220,7 +1234,11 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
             # concurrent disable sees it (#463); give it back if the enable
             # did not take.
             self._native_stream_active = True
-            await self._ensure_stream_enabled()
+            try:
+                await self._ensure_stream_enabled()
+            except BaseException:
+                self._native_stream_active = False
+                raise
             if not self._stream_enabled:
                 self._native_stream_active = False
                 return None
@@ -1254,8 +1272,10 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
         self._transient_viewers += 1
 
         try:
-            if first_viewer:
+            if first_viewer or not self._stream_ready:
                 await self._ensure_stream_enabled()
+            else:
+                await self._wait_for_video_toggle()
             stream_url = await self._get_stream_url()
             if not stream_url:
                 return None
@@ -1433,8 +1453,10 @@ class ElegooMjpegCamera(ElegooVideoStreamLifecycle, MjpegCamera):
         first_viewer = not self._has_active_viewers()
         self._transient_viewers += 1
         try:
-            if first_viewer:
+            if first_viewer or not self._stream_ready:
                 await self._update_stream_url()
+            else:
+                await self._wait_for_video_toggle()
             if (not self._mjpeg_url) or self._is_over_capacity():
                 return None
             image = await super().async_camera_image(width=width, height=height)
@@ -1466,8 +1488,10 @@ class ElegooMjpegCamera(ElegooVideoStreamLifecycle, MjpegCamera):
         self._active_mjpeg_streams += 1
         self._last_activity = asyncio.get_running_loop().time()
         try:
-            if first_viewer:
+            if first_viewer or not self._stream_ready:
                 await self._update_stream_url()
+            else:
+                await self._wait_for_video_toggle()
             if not self._mjpeg_url or self._is_over_capacity():
                 return web.Response(
                     status=HTTPStatus.SERVICE_UNAVAILABLE,

@@ -883,6 +883,9 @@ class TestFdmMjpegCameraVideoLifecycle:
             cam = _fdm_camera(client)
             cam._active_mjpeg_streams = 1
             cam._stream_enabled = True
+            # The active viewer already refreshed this entity's URL.
+            cam._stream_ready = True
+            cam._mjpeg_url = "http://127.0.0.1:8080/mjpeg"
             with patch.object(
                 MjpegCamera,
                 "async_camera_image",
@@ -1020,6 +1023,9 @@ class TestFdmMjpegCameraVideoLifecycle:
             cam = _fdm_camera(client)
             cam._active_mjpeg_streams = 1
             cam._stream_enabled = True
+            # The active viewer already refreshed this entity's URL.
+            cam._stream_ready = True
+            cam._mjpeg_url = "http://127.0.0.1:8080/mjpeg"
             with patch.object(
                 MjpegCamera,
                 "handle_async_mjpeg_stream",
@@ -2751,3 +2757,78 @@ class TestVideoToggleSerialization:
 
         assert old._video_toggle_lock() is new._video_toggle_lock()
         assert old._video_toggle_lock() is not other._video_toggle_lock()
+
+    def test_joining_viewer_waits_for_the_pending_enable(self) -> None:
+        """A second grab waits for the first grab's enable before reading the URL."""
+
+        async def run() -> None:
+            client, video = _make_client()
+            enable_started = asyncio.Event()
+            enable_release = asyncio.Event()
+
+            async def _slow_enable(*, enable: bool) -> MagicMock:  # noqa: ARG001
+                enable_started.set()
+                await enable_release.wait()
+                return video
+
+            client.get_printer_video = AsyncMock(side_effect=_slow_enable)
+            cam = _fdm_camera(client)
+            seen_urls: list[str | None] = []
+
+            async def _grab(_self, **_kwargs: object) -> bytes:
+                seen_urls.append(cam._mjpeg_url)
+                return b"img"
+
+            with patch.object(MjpegCamera, "async_camera_image", new=_grab):
+                first = asyncio.create_task(cam.async_camera_image())
+                await enable_started.wait()
+                second = asyncio.create_task(cam.async_camera_image())
+                await asyncio.sleep(0)
+                # The joiner is parked behind the enable, not failing fast.
+                assert not second.done()
+                enable_release.set()
+                assert await first == b"img"
+                assert await second == b"img"
+
+            client.get_printer_video.assert_awaited_once()
+            assert seen_urls == ["http://127.0.0.1:8080/mjpeg"] * 2
+
+        _run(run())
+
+    def test_failed_grab_resends_enable_while_another_viewer_stays(self) -> None:
+        """Recovery also works when a live stream keeps the entity busy."""
+
+        async def run() -> None:
+            client, _ = _make_client()
+            cam = _fdm_camera(client)
+            # A live MJPEG viewer keeps the stream (and the entity) in use.
+            cam._active_mjpeg_streams = 1
+            cam._stream_enabled = True
+            cam._stream_ready = True
+            cam._mjpeg_url = "http://127.0.0.1:8080/mjpeg"
+            with patch.object(
+                MjpegCamera,
+                "async_camera_image",
+                new=AsyncMock(side_effect=[None, b"img"]),
+            ):
+                assert await cam.async_camera_image() is None
+                assert await cam.async_camera_image() == b"img"
+
+            client.get_printer_video.assert_awaited_once_with(enable=True)
+            client.set_printer_video_stream.assert_not_called()
+
+        _run(run())
+
+    def test_resin_native_claim_released_when_enable_is_cancelled(self) -> None:
+        """A cancelled stream_source does not leave a stale native claim."""
+
+        async def run() -> None:
+            client, _ = _make_client()
+            client.get_printer_video = AsyncMock(side_effect=asyncio.CancelledError)
+            cam = _resin_camera(client)
+
+            with pytest.raises(asyncio.CancelledError):
+                await cam.stream_source()
+            assert cam._native_stream_active is False
+
+        _run(run())
