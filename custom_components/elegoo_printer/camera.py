@@ -165,6 +165,26 @@ _video_viewers_by_entry: dict[str, weakref.WeakSet["ElegooVideoStreamLifecycle"]
 # is between connections, and a reload reads the same key it had before.
 _video_stream_state_by_entry: dict[str, dict[str, bool]] = {}
 
+# One lock per config entry that serializes enabling and disabling the shared
+# printer video (#463).
+#
+# Enable and disable are both awaited round trips to the printer. Without a
+# lock, a grab that enables the stream while a disable is in flight can let the
+# two finish in the wrong order: the printer ends up with the video off while
+# the shared flag says it is on, so every later grab takes the "already
+# enabled" fast path and nothing works until the entry is reloaded. Holding the
+# lock across the command and the flag update keeps the flag in step with the
+# last command the printer actually received.
+#
+# Weak values: every camera entity keeps a strong reference to its entry's lock
+# (``_video_toggle_lock``), so the lock lives exactly as long as some entity of
+# the entry does and needs no cleanup hook. Entities of the same entry that are
+# alive at the same time — including a reload's replacement while the old
+# entity's teardown retry is still running — share one lock.
+_video_toggle_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = (
+    weakref.WeakValueDictionary()
+)
+
 
 def _record_pending_video_release(entry_id: str, entity_id: str) -> None:
     """
@@ -393,6 +413,40 @@ class ElegooVideoStreamLifecycle(ElegooPrinterEntity):
         self._last_activity = 0.0
         self._idle_watchdog_task = None
         self._cleanup_retry_task = None
+        # Strong reference to the entry's toggle lock (see _video_toggle_locks);
+        # resolved on first use, when the entity is attached to its entry.
+        self._toggle_lock: asyncio.Lock | None = None
+
+    def _video_toggle_lock(self) -> asyncio.Lock:
+        """
+        Return the lock that serializes enable/disable for this entry's video.
+
+        Shared by every live camera entity of the config entry; an entity that
+        is not attached to an entry gets its own.
+        """
+        if self._toggle_lock is None:
+            entry_id = self._config_entry_id()
+            if entry_id is None:
+                self._toggle_lock = asyncio.Lock()
+            else:
+                lock = _video_toggle_locks.get(entry_id)
+                if lock is None:
+                    lock = asyncio.Lock()
+                    _video_toggle_locks[entry_id] = lock
+                self._toggle_lock = lock
+        return self._toggle_lock
+
+    async def _wait_for_video_toggle(self) -> None:
+        """
+        Wait until no enable/disable of this entry's video is in flight.
+
+        A viewer that joins while another one is still enabling the stream
+        must not read the stream URL before that enable has finished.
+        """
+        lock = self._video_toggle_lock()
+        if lock.locked():
+            async with lock:
+                pass
 
     def _is_over_capacity(self) -> bool:
         """Check if the printer is over capacity."""
@@ -611,34 +665,43 @@ class ElegooVideoStreamLifecycle(ElegooPrinterEntity):
 
         Idempotent — safe to call when already enabled.
         On failure, _stream_enabled is NOT set (may retry later).
+
+        Serialized with _disable_stream through the entry's toggle lock. The
+        fast path is only trusted while no toggle is in flight: a disable that
+        is still awaiting the printer will clear the flag when it finishes, so
+        a caller arriving meanwhile waits for it and then enables again.
         """
-        if self._stream_enabled and self._stream_ready:
+        lock = self._video_toggle_lock()
+        if self._stream_enabled and self._stream_ready and not lock.locked():
             return
-        if not self._printer_client.is_connected:
-            LOGGER.debug(
-                "Printer client not connected, deferring video enable for %s",
-                self.entity_id,
-            )
-            return
-        try:
-            video = await self._printer_client.get_printer_video(enable=True)
-        except Exception as e:  # noqa: BLE001
-            LOGGER.warning(
-                "Exception enabling printer video for %s: %s",
-                self.entity_id,
-                e,
-            )
-            return
-        if video.status == ElegooVideoStatus.SUCCESS:
-            self._stream_enabled = True
-            self._stream_ready = True
-            LOGGER.debug("Enabled printer video for %s", self.entity_id)
-        else:
-            LOGGER.warning(
-                "Failed to enable printer video for %s: %s",
-                self.entity_id,
-                video.status,
-            )
+        async with lock:
+            if self._stream_enabled and self._stream_ready:
+                return
+            if not self._printer_client.is_connected:
+                LOGGER.debug(
+                    "Printer client not connected, deferring video enable for %s",
+                    self.entity_id,
+                )
+                return
+            try:
+                video = await self._printer_client.get_printer_video(enable=True)
+            except Exception as e:  # noqa: BLE001
+                LOGGER.warning(
+                    "Exception enabling printer video for %s: %s",
+                    self.entity_id,
+                    e,
+                )
+                return
+            if video.status == ElegooVideoStatus.SUCCESS:
+                self._stream_enabled = True
+                self._stream_ready = True
+                LOGGER.debug("Enabled printer video for %s", self.entity_id)
+            else:
+                LOGGER.warning(
+                    "Failed to enable printer video for %s: %s",
+                    self.entity_id,
+                    video.status,
+                )
 
     async def _disable_stream(self) -> None:
         """
@@ -653,6 +716,12 @@ class ElegooVideoStreamLifecycle(ElegooPrinterEntity):
         during the wait is caught by the active-viewer re-check. On
         failure, _stream_enabled stays True (video may still be on printer)
         and the idle watchdog re-attempts.
+
+        The settle wait and the external-viewer check stay outside the
+        entry's toggle lock; the final decision does not. Under the lock the
+        enabled flag and our own viewers are checked again, so a viewer that
+        counted itself while this disable was waiting keeps the stream, and a
+        second disable running concurrently finds the flag already cleared.
         """
         if not self._stream_enabled:
             return
@@ -665,18 +734,23 @@ class ElegooVideoStreamLifecycle(ElegooPrinterEntity):
             if self._has_external_video_viewers():
                 self._log_external_viewer_skip()
                 return
-        try:
-            await self._printer_client.set_printer_video_stream(enable=False)
-        except Exception as e:  # noqa: BLE001
-            LOGGER.warning(
-                "Failed to disable printer video for %s (may be over capacity): %s",
-                self.entity_id,
-                e,
-            )
-            # Don't clear flag — video may still be enabled on printer
-            return
-        self._stream_enabled = False
-        LOGGER.debug("Disabled printer video for %s", self.entity_id)
+        async with self._video_toggle_lock():
+            if not self._stream_enabled or self._has_active_viewers():
+                # Already disabled by a concurrent call, or a viewer of ours
+                # arrived while we waited for the lock.
+                return
+            try:
+                await self._printer_client.set_printer_video_stream(enable=False)
+            except Exception as e:  # noqa: BLE001
+                LOGGER.warning(
+                    "Failed to disable printer video for %s (may be over capacity): %s",
+                    self.entity_id,
+                    e,
+                )
+                # Don't clear flag — video may still be enabled on printer
+                return
+            self._stream_enabled = False
+            LOGGER.debug("Disabled printer video for %s", self.entity_id)
 
     def _log_external_viewer_skip(self) -> None:
         """Log that the disable was skipped for another client's benefit."""
@@ -1107,11 +1181,15 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
         """
         mjpeg_stream: ElegooCameraMjpeg | None = None
 
-        # Enable stream if first viewer
-        if not self._has_active_viewers():
-            await self._ensure_stream_enabled()
-
+        # Count this viewer before awaiting the enable, so a disable that is
+        # running concurrently sees it and leaves the stream on (#463).
+        first_viewer = not self._has_active_viewers()
+        self._active_mjpeg_streams += 1
         try:
+            if first_viewer or not self._stream_ready:
+                await self._ensure_stream_enabled()
+            else:
+                await self._wait_for_video_toggle()
             stream_url = await self._get_stream_url()
             if not stream_url:
                 return web.Response(
@@ -1125,7 +1203,6 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
                 stream_url, extra_cmd=self._extra_ffmpeg_arguments
             )
 
-            self._active_mjpeg_streams += 1
             self._active_mjpeg_processes.add(mjpeg_stream)
             self._last_activity = asyncio.get_running_loop().time()
 
@@ -1137,8 +1214,8 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
                 ffmpeg_manager.ffmpeg_stream_content_type,
             )
         finally:
+            self._active_mjpeg_streams = max(0, self._active_mjpeg_streams - 1)
             if mjpeg_stream is not None:
-                self._active_mjpeg_streams = max(0, self._active_mjpeg_streams - 1)
                 self._active_mjpeg_processes.discard(mjpeg_stream)
                 await mjpeg_stream.close(shutdown_timeout=FFMPEG_QUIT_TIMEOUT)
             # Disable stream if last viewer
@@ -1153,11 +1230,18 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
         disable after NATIVE_STREAM_IDLE_TIMEOUT of no activity.
         """
         if not self._native_stream_active:
-            await self._ensure_stream_enabled()
-            # Only set flag if video was actually enabled
-            if not self._stream_enabled:
-                return None
+            # Claim the native stream before awaiting the enable so a
+            # concurrent disable sees it (#463); give it back if the enable
+            # did not take.
             self._native_stream_active = True
+            try:
+                await self._ensure_stream_enabled()
+            except BaseException:
+                self._native_stream_active = False
+                raise
+            if not self._stream_enabled:
+                self._native_stream_active = False
+                return None
 
         stream_url = await self._get_stream_url()
         if not stream_url:
@@ -1182,12 +1266,16 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
         so individual image grabs may leak RTSP sessions. The _transient_viewers
         counter prevents this path from disabling an active MJPEG stream.
         """
-        # Enable stream if no other viewers are active (check before increment)
-        if not self._has_active_viewers():
-            await self._ensure_stream_enabled()
+        # Enable the stream only for the first viewer, but count this grab
+        # before awaiting the enable so a concurrent disable sees it (#463).
+        first_viewer = not self._has_active_viewers()
         self._transient_viewers += 1
 
         try:
+            if first_viewer or not self._stream_ready:
+                await self._ensure_stream_enabled()
+            else:
+                await self._wait_for_video_toggle()
             stream_url = await self._get_stream_url()
             if not stream_url:
                 return None
@@ -1308,28 +1396,44 @@ class ElegooMjpegCamera(ElegooVideoStreamLifecycle, MjpegCamera):
         video is enabled but the URL is mismatched (retries are safe
         because an already-enabled stream tolerates a subsequent enable).
         Over-capacity/disconnected printers are left untouched.
+
+        Serialized with _disable_stream through the entry's toggle lock, like
+        _ensure_stream_enabled (#463).
         """
-        if self._stream_enabled and self._mjpeg_url and self._stream_ready:
+        lock = self._video_toggle_lock()
+        if (
+            self._stream_enabled
+            and self._mjpeg_url
+            and self._stream_ready
+            and not lock.locked()
+        ):
             # URL already refreshed for this entity
             return
-        if (not self._printer_client.is_connected) or self._is_over_capacity():
-            self._mjpeg_url = None
-            return
-        video = await self._printer_client.get_printer_video(enable=True)
-        if video.status == ElegooVideoStatus.SUCCESS:
-            self._stream_enabled = True
-            self._stream_ready = True
-            video_url = self._normalize_video_url(video.video_url)
-            self._mjpeg_url = video_url
-            if not video_url:
-                LOGGER.debug("stream_source: Empty or invalid video URL from printer")
+        async with lock:
+            if self._stream_enabled and self._mjpeg_url and self._stream_ready:
+                return
+            if (not self._printer_client.is_connected) or self._is_over_capacity():
+                self._mjpeg_url = None
+                return
+            video = await self._printer_client.get_printer_video(enable=True)
+            if video.status == ElegooVideoStatus.SUCCESS:
+                self._stream_enabled = True
+                self._stream_ready = True
+                video_url = self._normalize_video_url(video.video_url)
+                self._mjpeg_url = video_url
+                if not video_url:
+                    LOGGER.debug(
+                        "stream_source: Empty or invalid video URL from printer"
+                    )
+                else:
+                    LOGGER.debug("stream_source: Using video url: %s", video_url)
             else:
-                LOGGER.debug("stream_source: Using video url: %s", video_url)
-        else:
-            LOGGER.debug("stream_source: Failed to get video stream: %s", video.status)
-            self._stream_enabled = False
-            self._stream_ready = False
-            self._mjpeg_url = None
+                LOGGER.debug(
+                    "stream_source: Failed to get video stream: %s", video.status
+                )
+                self._stream_enabled = False
+                self._stream_ready = False
+                self._mjpeg_url = None
 
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
@@ -1344,14 +1448,26 @@ class ElegooMjpegCamera(ElegooVideoStreamLifecycle, MjpegCamera):
         frame from a short-lived HTTP connection, which closes when the
         grab completes, so no stream connection is left open afterwards.
         """
-        # Enable stream if no other viewers are active (check before increment)
-        if not self._has_active_viewers():
-            await self._update_stream_url()
+        # Enable the stream only for the first viewer, but count this grab
+        # before awaiting the enable so a concurrent disable sees it (#463).
+        first_viewer = not self._has_active_viewers()
         self._transient_viewers += 1
         try:
+            if first_viewer or not self._stream_ready:
+                await self._update_stream_url()
+            else:
+                await self._wait_for_video_toggle()
             if (not self._mjpeg_url) or self._is_over_capacity():
                 return None
-            return await super().async_camera_image(width=width, height=height)
+            image = await super().async_camera_image(width=width, height=height)
+            if image is None:
+                # The printer did not serve a frame although we believe the
+                # stream is on. Whatever put the two out of step, the next
+                # grab must send the enable again instead of trusting the
+                # fast path (an already-enabled stream tolerates it), so a
+                # desync heals on its own instead of needing a reload.
+                self._stream_ready = False
+            return image
         finally:
             self._transient_viewers = max(0, self._transient_viewers - 1)
             # Only disable if no other viewers are active
@@ -1366,12 +1482,16 @@ class ElegooMjpegCamera(ElegooVideoStreamLifecycle, MjpegCamera):
 
         Ref-counted: enables video on first viewer, disables on last.
         """
-        # Enable stream if first viewer
-        if not self._has_active_viewers():
-            await self._update_stream_url()
+        # Enable the stream only for the first viewer, but count this viewer
+        # before awaiting the enable so a concurrent disable sees it (#463).
+        first_viewer = not self._has_active_viewers()
         self._active_mjpeg_streams += 1
         self._last_activity = asyncio.get_running_loop().time()
         try:
+            if first_viewer or not self._stream_ready:
+                await self._update_stream_url()
+            else:
+                await self._wait_for_video_toggle()
             if not self._mjpeg_url or self._is_over_capacity():
                 return web.Response(
                     status=HTTPStatus.SERVICE_UNAVAILABLE,
@@ -1394,9 +1514,16 @@ class ElegooMjpegCamera(ElegooVideoStreamLifecycle, MjpegCamera):
         NATIVE_STREAM_IDLE_TIMEOUT of idle via the idle watchdog.
         """
         if not self._native_stream_active:
-            await self._update_stream_url()
-            if not self._mjpeg_url:
-                return None
+            # Claim the native stream before awaiting the enable so a
+            # concurrent disable sees it (#463); give it back if it failed.
             self._native_stream_active = True
+            try:
+                await self._update_stream_url()
+            except BaseException:
+                self._native_stream_active = False
+                raise
+            if not self._mjpeg_url:
+                self._native_stream_active = False
+                return None
             self._last_activity = asyncio.get_running_loop().time()
         return self._mjpeg_url

@@ -883,6 +883,9 @@ class TestFdmMjpegCameraVideoLifecycle:
             cam = _fdm_camera(client)
             cam._active_mjpeg_streams = 1
             cam._stream_enabled = True
+            # The active viewer already refreshed this entity's URL.
+            cam._stream_ready = True
+            cam._mjpeg_url = "http://127.0.0.1:8080/mjpeg"
             with patch.object(
                 MjpegCamera,
                 "async_camera_image",
@@ -1020,6 +1023,9 @@ class TestFdmMjpegCameraVideoLifecycle:
             cam = _fdm_camera(client)
             cam._active_mjpeg_streams = 1
             cam._stream_enabled = True
+            # The active viewer already refreshed this entity's URL.
+            cam._stream_ready = True
+            cam._mjpeg_url = "http://127.0.0.1:8080/mjpeg"
             with patch.object(
                 MjpegCamera,
                 "handle_async_mjpeg_stream",
@@ -2580,3 +2586,249 @@ class TestRemovedEntryStateIsNotResurrectable:
         assert detached._read_stream_state() is detached._local_stream_state
         assert detached._stream_enabled is False
         assert set(camera_module._video_stream_state_by_entry) == keys_before
+
+
+class TestVideoToggleSerialization:
+    """
+    Cover #463: enable and disable of the shared printer video race.
+
+    Before the toggle lock, a grab that enabled the stream while a disable was
+    still awaiting the printer could leave the printer video off while the
+    shared flag said it was on. Every later grab then took the fast path and
+    the camera stayed dead until the config entry was reloaded.
+    """
+
+    @staticmethod
+    def _recording_client() -> tuple[MagicMock, list[str], asyncio.Event]:
+        """
+        Build a client that records toggles in order and can hold a disable.
+
+        Returns:
+            (client, calls, release) — the disable command blocks until
+            ``release`` is set, so a test can act while it is in flight.
+
+        """
+        client, video = _make_client()
+        calls: list[str] = []
+        release = asyncio.Event()
+
+        async def _enable(*, enable: bool) -> MagicMock:
+            calls.append("enable" if enable else "disable")
+            return video
+
+        async def _disable(*, enable: bool) -> None:
+            calls.append("disable-start")
+            await release.wait()
+            calls.append("enable" if enable else "disable")
+
+        client.get_printer_video = AsyncMock(side_effect=_enable)
+        client.set_printer_video_stream = AsyncMock(side_effect=_disable)
+        return client, calls, release
+
+    def test_enable_waits_for_an_in_flight_disable(self) -> None:
+        """An enable arriving mid-disable re-enables instead of trusting the flag."""
+
+        async def run() -> None:
+            client, calls, release = self._recording_client()
+            subject = _VideoLifecycleSubject(client)
+            subject._stream_enabled = True
+            subject._stream_ready = True
+
+            disabling = asyncio.create_task(subject._disable_stream())
+            assert await _wait_for(lambda: "disable-start" in calls)
+
+            enabling = asyncio.create_task(subject._ensure_stream_enabled())
+            await asyncio.sleep(0)
+            # The enable must not take the fast path while the disable is out.
+            assert "enable" not in calls
+
+            release.set()
+            await disabling
+            await enabling
+
+            assert calls == ["disable-start", "disable", "enable"]
+            # The flag matches the last command the printer received.
+            assert subject._stream_enabled is True
+
+        _run(run())
+
+    def test_concurrent_disables_send_one_command(self) -> None:
+        """A second disable finds the flag cleared by the first and returns."""
+
+        async def run() -> None:
+            client, calls, release = self._recording_client()
+            subject = _VideoLifecycleSubject(client)
+            subject._stream_enabled = True
+
+            first = asyncio.create_task(subject._disable_stream())
+            second = asyncio.create_task(subject._disable_stream())
+            assert await _wait_for(lambda: "disable-start" in calls)
+            release.set()
+            await first
+            await second
+
+            assert calls.count("disable") == 1
+            assert subject._stream_enabled is False
+
+        _run(run())
+
+    def test_grab_counted_before_enable_blocks_a_concurrent_disable(self) -> None:
+        """A disable racing a grab's enable sees the grab and keeps the stream."""
+
+        async def run() -> None:
+            client, video = _make_client()
+            enable_started = asyncio.Event()
+            enable_release = asyncio.Event()
+
+            async def _slow_enable(*, enable: bool) -> MagicMock:  # noqa: ARG001
+                enable_started.set()
+                await enable_release.wait()
+                return video
+
+            client.get_printer_video = AsyncMock(side_effect=_slow_enable)
+            cam = _fdm_camera(client)
+            # A previous grab left the flag on; this entity must refresh its URL.
+            cam._stream_enabled = True
+
+            with patch.object(
+                MjpegCamera,
+                "async_camera_image",
+                new=AsyncMock(return_value=b"img"),
+            ):
+                grab = asyncio.create_task(cam.async_camera_image())
+                await enable_started.wait()
+                # The grab is already counted while its enable is in flight ...
+                assert cam._transient_viewers == 1
+                # ... so a disable from elsewhere (e.g. the watchdog) holds off.
+                await cam._disable_stream()
+                client.set_printer_video_stream.assert_not_called()
+
+                enable_release.set()
+                assert await grab == b"img"
+
+            # The grab itself was the last viewer and releases the stream.
+            client.set_printer_video_stream.assert_called_once_with(enable=False)
+            assert cam._stream_enabled is False
+            assert cam._transient_viewers == 0
+
+        _run(run())
+
+    def test_failed_grab_resends_the_enable_next_time(self) -> None:
+        """A grab that gets no frame makes the next grab re-send the enable."""
+
+        async def run() -> None:
+            # Another client keeps the stream on, so it is never disabled
+            # between the two grabs and the fast path would otherwise apply.
+            client, _ = _make_client(connected_streams=1, max_streams=2)
+            cam = _fdm_camera(client)
+            with patch.object(
+                MjpegCamera,
+                "async_camera_image",
+                new=AsyncMock(side_effect=[None, b"img"]),
+            ):
+                assert await cam.async_camera_image() is None
+                assert await cam.async_camera_image() == b"img"
+
+            assert client.get_printer_video.await_count == 2
+            assert cam._stream_enabled is True
+
+        _run(run())
+
+    def test_native_stream_flag_released_when_enable_raises(self) -> None:
+        """stream_source gives its claim back if the enable blows up."""
+
+        async def run() -> None:
+            client, _ = _make_client()
+            client.get_printer_video = AsyncMock(side_effect=OSError("gone"))
+            cam = _fdm_camera(client)
+
+            with pytest.raises(OSError, match="gone"):
+                await cam.stream_source()
+            assert cam._native_stream_active is False
+
+        _run(run())
+
+    def test_entities_of_one_entry_share_the_toggle_lock(self) -> None:
+        """A reload's replacement entity serializes with the old one."""
+        entry = _make_entry("entry-lock")
+        old = _lifecycle_subject(_make_client()[0], entry=entry)
+        new = _lifecycle_subject(_make_client()[0], entry=entry)
+        other = _lifecycle_subject(_make_client()[0], entry=_make_entry("entry-2"))
+
+        assert old._video_toggle_lock() is new._video_toggle_lock()
+        assert old._video_toggle_lock() is not other._video_toggle_lock()
+
+    def test_joining_viewer_waits_for_the_pending_enable(self) -> None:
+        """A second grab waits for the first grab's enable before reading the URL."""
+
+        async def run() -> None:
+            client, video = _make_client()
+            enable_started = asyncio.Event()
+            enable_release = asyncio.Event()
+
+            async def _slow_enable(*, enable: bool) -> MagicMock:  # noqa: ARG001
+                enable_started.set()
+                await enable_release.wait()
+                return video
+
+            client.get_printer_video = AsyncMock(side_effect=_slow_enable)
+            cam = _fdm_camera(client)
+            seen_urls: list[str | None] = []
+
+            async def _grab(_self, **_kwargs: object) -> bytes:
+                seen_urls.append(cam._mjpeg_url)
+                return b"img"
+
+            with patch.object(MjpegCamera, "async_camera_image", new=_grab):
+                first = asyncio.create_task(cam.async_camera_image())
+                await enable_started.wait()
+                second = asyncio.create_task(cam.async_camera_image())
+                await asyncio.sleep(0)
+                # The joiner is parked behind the enable, not failing fast.
+                assert not second.done()
+                enable_release.set()
+                assert await first == b"img"
+                assert await second == b"img"
+
+            client.get_printer_video.assert_awaited_once()
+            assert seen_urls == ["http://127.0.0.1:8080/mjpeg"] * 2
+
+        _run(run())
+
+    def test_failed_grab_resends_enable_while_another_viewer_stays(self) -> None:
+        """Recovery also works when a live stream keeps the entity busy."""
+
+        async def run() -> None:
+            client, _ = _make_client()
+            cam = _fdm_camera(client)
+            # A live MJPEG viewer keeps the stream (and the entity) in use.
+            cam._active_mjpeg_streams = 1
+            cam._stream_enabled = True
+            cam._stream_ready = True
+            cam._mjpeg_url = "http://127.0.0.1:8080/mjpeg"
+            with patch.object(
+                MjpegCamera,
+                "async_camera_image",
+                new=AsyncMock(side_effect=[None, b"img"]),
+            ):
+                assert await cam.async_camera_image() is None
+                assert await cam.async_camera_image() == b"img"
+
+            client.get_printer_video.assert_awaited_once_with(enable=True)
+            client.set_printer_video_stream.assert_not_called()
+
+        _run(run())
+
+    def test_resin_native_claim_released_when_enable_is_cancelled(self) -> None:
+        """A cancelled stream_source does not leave a stale native claim."""
+
+        async def run() -> None:
+            client, _ = _make_client()
+            client.get_printer_video = AsyncMock(side_effect=asyncio.CancelledError)
+            cam = _resin_camera(client)
+
+            with pytest.raises(asyncio.CancelledError):
+                await cam.stream_source()
+            assert cam._native_stream_active is False
+
+        _run(run())
