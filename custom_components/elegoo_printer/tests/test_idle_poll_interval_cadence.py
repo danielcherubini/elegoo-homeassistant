@@ -16,6 +16,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
+from custom_components.elegoo_printer.cc2.models import CC2StatusMapper
 from custom_components.elegoo_printer.const import CONF_IDLE_POLL_INTERVAL
 from custom_components.elegoo_printer.coordinator import (
     ElegooDataUpdateCoordinator,
@@ -24,6 +25,7 @@ from custom_components.elegoo_printer.coordinator import (
 from custom_components.elegoo_printer.sdcp.exceptions import (
     ElegooPrinterConnectionError,
 )
+from custom_components.elegoo_printer.sdcp.models.enums import PrinterType
 from custom_components.elegoo_printer.sdcp.models.printer import PrinterData
 from custom_components.elegoo_printer.sdcp.models.status import PrinterStatus
 
@@ -81,16 +83,58 @@ async def test_busy_printer_keeps_the_fast_interval(
     assert coordinator.update_interval == timedelta(seconds=2)
 
 
-async def test_unknown_status_counts_as_busy(
+async def test_an_unrecognised_sdcp_status_counts_as_busy(
     hass: MagicMock, entry: SimpleNamespace
 ) -> None:
-    """An unrecognised status code is polled fast, not slow."""
+    """
+    An unrecognised ``CurrentStatus`` code is polled fast, not slow.
+
+    The path this pins is SDCP's: ``CurrentStatus: [99]`` goes through
+    ``PrinterStatus.from_list``, which returns ``None`` for a code it does not
+    know, and an unreadable status is busy. CC2 is the opposite and is pinned
+    separately by
+    ``test_an_unrecognised_cc2_status_is_polled_on_the_idle_interval`` --
+    ``CC2StatusMapper`` resolves an unknown code to ``IDLE`` before the
+    coordinator ever sees it.
+    """
     entry.runtime_data.api.async_get_printer_data.return_value = _status([99])
 
     coordinator = _make_coordinator(hass, entry)
     await coordinator.async_refresh()
 
     assert coordinator.update_interval == timedelta(seconds=2)
+
+
+async def test_an_unrecognised_cc2_status_is_polled_on_the_idle_interval(
+    hass: MagicMock, entry: SimpleNamespace
+) -> None:
+    """
+    A CC2 status code the mapper does not know is polled at the *idle* rate.
+
+    This is a known hole, pinned on purpose. ``CC2StatusMapper.MACHINE_STATUS_MAP``
+    looks the code up with ``.get(code, ElegooMachineStatus.IDLE)``, so a CC2 on
+    newer firmware -- one that reports a status code this integration has never
+    heard of -- arrives at the coordinator already resolved to ``IDLE``, and
+    ``_printer_is_busy`` therefore calls it idle. That is the opposite of the SDCP
+    path above, where the same unknown code yields ``None`` and is treated as busy.
+
+    The test is built through the real mapper so that it breaks if the mapper is
+    ever fixed to report an unknown code as unknown: a future change to
+    ``MACHINE_STATUS_MAP`` should flip this assertion deliberately, not silently
+    change a printer's poll cadence. Changing the mapper itself is out of scope
+    for #470.
+    """
+    entry.options = {CONF_IDLE_POLL_INTERVAL: 300}
+    entry.runtime_data.api.async_get_printer_data.return_value = PrinterData(
+        status=CC2StatusMapper.map_status(
+            {"machine_status": {"status": 999}}, PrinterType.FDM
+        )
+    )
+
+    coordinator = _make_coordinator(hass, entry)
+    await coordinator.async_refresh()
+
+    assert coordinator.update_interval == timedelta(seconds=300)
 
 
 async def test_idle_status_arriving_as_an_int_is_slow(
@@ -208,12 +252,45 @@ async def test_failed_poll_keeps_the_offline_interval_whatever_the_option_says(
     assert coordinator.update_interval == timedelta(seconds=30)
 
 
+async def test_an_oserror_poll_keeps_the_offline_interval_whatever_the_option_says(
+    hass: MagicMock, entry: SimpleNamespace
+) -> None:
+    """
+    A bare ``OSError`` also stays on the 30s retry cadence (#171).
+
+    Pins #171's retry cadence against the idle option the same way
+    ``test_failed_poll_keeps_the_offline_interval_whatever_the_option_says``
+    pins it against a transport error. The two failure branches are separate, so
+    a printer that starts raising something outside ``PRINT_TRANSPORT_ERRORS``
+    (a bare ``OSError``, a ``ConnectionResetError``) must not inherit the idle
+    interval left behind by the last successful poll -- with the option at an
+    hour that would mean retrying a printer once an hour.
+    """
+    entry.options = {CONF_IDLE_POLL_INTERVAL: 3600}
+    entry.runtime_data.api.async_get_printer_data.side_effect = OSError(
+        101, "Network is unreachable"
+    )
+
+    coordinator = _make_coordinator(hass, entry)
+    await coordinator.async_refresh()
+
+    assert coordinator.online is False
+    assert coordinator.update_interval == timedelta(seconds=30)
+
+
 def test_clamp_poll_interval_rejects_values_that_are_not_numbers() -> None:
-    """Nothing a hand-edited entry can hold reaches ``timedelta`` intact."""
+    """
+    Nothing a hand-edited entry can hold reaches ``timedelta`` intact.
+
+    ``10**400`` is the shape JSON can hold that is *a number* and still
+    unusable: ``json.loads`` hands back an ``int``, and ``float()`` of an int
+    that large raises ``OverflowError`` rather than returning ``inf``.
+    """
     assert _clamp_poll_interval(None) == 30.0
     assert _clamp_poll_interval("soon") == 30.0
     assert _clamp_poll_interval(float("nan")) == 30.0
     assert _clamp_poll_interval(float("inf")) == 30.0
+    assert _clamp_poll_interval(10**400) == 30.0
 
 
 def test_clamp_poll_interval_clamps_and_passes_usable_values() -> None:

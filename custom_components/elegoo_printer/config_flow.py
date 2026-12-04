@@ -2114,14 +2114,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             printer_data[CONF_ALLOW_PRINTER_OFFLINE] = bool(
                 user_input.get(CONF_ALLOW_PRINTER_OFFLINE, False)
             )
-            # Re-stamped from ``user_input``, not the printer: ``to_dict`` above
-            # only emits keys the model owns, so the stored interval is not in
-            # ``printer_data`` at all (#470).
-            printer_data[CONF_IDLE_POLL_INTERVAL] = float(
-                user_input.get(
-                    CONF_IDLE_POLL_INTERVAL, DEFAULT_IDLE_POLL_INTERVAL_SECONDS
-                )
-            )
+            self._stamp_idle_poll_interval(printer_data, user_input)
 
             return self.async_create_entry(
                 title=printer.name,
@@ -2191,6 +2184,32 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
                 unit_of_measurement=UnitOfTime.SECONDS,
                 mode=selector.NumberSelectorMode.BOX,
             )
+        )
+
+    @staticmethod
+    def _stamp_idle_poll_interval(printer_data: dict, user_input: dict) -> None:
+        """
+        Write the typed idle interval into the payload about to be saved (#470).
+
+        Every save path has to re-stamp the value from ``user_input`` rather than
+        trust the printer: ``Printer.to_dict`` only emits keys the model owns, and
+        the idle interval is not one of them, so the number the user just typed is
+        not in ``printer_data`` at all -- the same reason
+        ``CONF_ALLOW_PRINTER_OFFLINE`` is re-stamped beside it. A save path that
+        forgets this loses the user's setting silently the next time they open the
+        Options form, which is the regression this option is most likely to
+        introduce (see ``tests/test_idle_poll_interval_options.py``).
+
+        The value is stored as a ``float`` because that is what the number
+        selector hands back; the coordinator clamps it again on read.
+
+        Arguments:
+            printer_data: The payload being assembled, mutated in place.
+            user_input: The validated form submission for this step.
+
+        """
+        printer_data[CONF_IDLE_POLL_INTERVAL] = float(
+            user_input.get(CONF_IDLE_POLL_INTERVAL, DEFAULT_IDLE_POLL_INTERVAL_SECONDS)
         )
 
     @staticmethod
@@ -2276,14 +2295,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             printer_data[CONF_ALLOW_PRINTER_OFFLINE] = bool(
                 user_input.get(CONF_ALLOW_PRINTER_OFFLINE, False)
             )
-            # Re-stamped from ``user_input``, not the printer: ``to_dict`` above
-            # only emits keys the model owns, so the stored interval is not in
-            # ``printer_data`` at all (#470).
-            printer_data[CONF_IDLE_POLL_INTERVAL] = float(
-                user_input.get(
-                    CONF_IDLE_POLL_INTERVAL, DEFAULT_IDLE_POLL_INTERVAL_SECONDS
-                )
-            )
+            self._stamp_idle_poll_interval(printer_data, user_input)
 
             return self.async_create_entry(
                 title=printer.name,
@@ -2389,14 +2401,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
                 else:
                     printer_data.pop(CONF_GCODE_PROXY_URL, None)
                 printer_data[CONF_ALLOW_PRINTER_OFFLINE] = allow_offline
-                # Re-stamped from ``user_input``, not the tested printer: its
-                # ``to_dict`` only emits keys the model owns, so the interval the
-                # user just typed is not in ``printer_data`` at all (#470).
-                printer_data[CONF_IDLE_POLL_INTERVAL] = float(
-                    user_input.get(
-                        CONF_IDLE_POLL_INTERVAL, DEFAULT_IDLE_POLL_INTERVAL_SECONDS
-                    )
-                )
+                self._stamp_idle_poll_interval(printer_data, user_input)
                 return self.async_create_entry(
                     title=tested_printer.name,
                     data=printer_data,
@@ -2467,13 +2472,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
         printer_data[CONF_ALLOW_PRINTER_OFFLINE] = bool(
             user_input.get(CONF_ALLOW_PRINTER_OFFLINE, False)
         )
-        # Re-stamped from ``user_input`` like the other three save paths: the
-        # stored interval is not in ``to_dict`` (the model does not own the key),
-        # so without this the interval would be lost on the save a switched-off
-        # printer forces -- the case the reporter in #470 is most likely in.
-        printer_data[CONF_IDLE_POLL_INTERVAL] = float(
-            user_input.get(CONF_IDLE_POLL_INTERVAL, DEFAULT_IDLE_POLL_INTERVAL_SECONDS)
-        )
+        self._stamp_idle_poll_interval(printer_data, user_input)
         return self.async_create_entry(
             title=printer.name,
             data=printer_data,

@@ -457,11 +457,11 @@ class TestTheSelectorBoundsTheValue:
     """5 s to 1 h, entered as a number rather than dragged along a slider."""
 
     @pytest.mark.parametrize("too_small", [1, 0, -30])
-    async def test_a_value_below_the_minimum_is_refused(self, too_small: float) -> None:
+    def test_a_value_below_the_minimum_is_refused(self, too_small: float) -> None:
         with pytest.raises(vol.Invalid):
             _field_selector()(too_small)
 
-    async def test_a_value_above_the_maximum_is_refused(self) -> None:
+    def test_a_value_above_the_maximum_is_refused(self) -> None:
         with pytest.raises(vol.Invalid):
             _field_selector()(IDLE_POLL_INTERVAL_MAX_SECONDS + 1)
 
@@ -473,10 +473,10 @@ class TestTheSelectorBoundsTheValue:
             IDLE_POLL_INTERVAL_MAX_SECONDS,
         ],
     )
-    async def test_the_bounds_themselves_are_accepted(self, allowed: float) -> None:
+    def test_the_bounds_themselves_are_accepted(self, allowed: float) -> None:
         assert _field_selector()(allowed) == float(allowed)
 
-    async def test_the_field_is_a_box_with_a_seconds_unit(self) -> None:
+    def test_the_field_is_a_box_with_a_seconds_unit(self) -> None:
         """
         A 5-to-3600 range is unusable as a slider, so the mode is pinned.
 

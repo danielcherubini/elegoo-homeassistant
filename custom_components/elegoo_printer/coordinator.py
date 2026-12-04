@@ -46,10 +46,16 @@ def _clamp_poll_interval(raw: object) -> float:
     A hand-edited ``entry.data`` can hold anything, and a coordinator that
     raises in ``__init__`` fails the whole config entry, so an unusable value
     falls back to the default rather than propagating.
+
+    ``OverflowError`` is in the caught tuple because JSON can hold an integer
+    of any size and ``json.loads`` hands back an ``int``, not a ``float``:
+    ``float(10**400)`` raises rather than returning ``inf``, so without it an
+    absurd value in a hand-edited entry would be exactly the setup failure this
+    function exists to prevent.
     """
     try:
         seconds = float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return float(DEFAULT_IDLE_POLL_INTERVAL_SECONDS)
     # ``timedelta(seconds=nan)`` raises ValueError, and ±inf overflows it, so
     # a non-finite number must fall back like any other unusable value.
@@ -147,6 +153,30 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
         current = status.current_status if status is not None else None
         return current is not ElegooMachineStatus.IDLE
 
+    def _apply_poll_cadence(self) -> None:
+        """Set the next poll's interval from what the printer just reported (#470)."""
+        interval = (
+            timedelta(seconds=POLL_INTERVAL_ACTIVE_SECONDS)
+            if self._printer_is_busy(self.data)
+            else self._idle_poll_interval
+        )
+        if self.update_interval != interval:
+            self.update_interval = interval
+
+    def _apply_retry_cadence(self) -> None:
+        """
+        Set #171's fixed 30 s retry cadence for a poll that did not answer.
+
+        Both failure branches of ``_async_update_data`` need it, and neither may
+        leave the previous poll's interval in place: since #470 a *successful*
+        poll can leave ``update_interval`` at the idle interval, up to an hour,
+        and a printer that stopped answering is not idle -- it is unreachable, and
+        the idle option is not a knob for how fast we look for it.
+        """
+        retry = timedelta(seconds=POLL_INTERVAL_OFFLINE_SECONDS)
+        if self.update_interval != retry:
+            self.update_interval = retry
+
     def _ensure_connected(self, api: Any) -> None:
         """
         Refuse to poll a client that is not connected (#171).
@@ -177,7 +207,7 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             msg = "Printer not connected, cannot fetch data."
             raise ElegooPrinterNotConnectedError(msg)
 
-    async def _async_update_data(self) -> Any:  # noqa: PLR0915  # #470's busy/idle interval pick is the 51st statement
+    async def _async_update_data(self) -> Any:
         """
         Asynchronously fetches and updates the latest attributes and status from the Elegoo printer.
 
@@ -233,13 +263,7 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             self._sync_device_firmware()
 
             self.online = True
-            interval = (
-                timedelta(seconds=POLL_INTERVAL_ACTIVE_SECONDS)
-                if self._printer_is_busy(self.data)
-                else self._idle_poll_interval
-            )
-            if self.update_interval != interval:
-                self.update_interval = interval
+            self._apply_poll_cadence()
             return self.data  # noqa: TRY300
         except PRINT_TRANSPORT_ERRORS as e:
             # One INFO line per live-to-offline transition, DEBUG for every
@@ -247,8 +271,7 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             was_online = self.online
             self.online = False
             self._log_failed_poll(e, was_online=was_online)
-            if self.update_interval != timedelta(seconds=POLL_INTERVAL_OFFLINE_SECONDS):
-                self.update_interval = timedelta(seconds=POLL_INTERVAL_OFFLINE_SECONDS)
+            self._apply_retry_cadence()
 
             try:
                 await self.config_entry.runtime_data.api.reconnect()
@@ -266,6 +289,11 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             raise UpdateFailed(msg) from e
         except OSError as e:
             self.online = False
+            # The same retry cadence the transport-error branch above sets: the
+            # last successful poll can have left ``update_interval`` at the idle
+            # interval (up to an hour), and a printer raising something outside
+            # ``PRINT_TRANSPORT_ERRORS`` still needs #171's 30 s retry.
+            self._apply_retry_cadence()
             LOGGER.warning(
                 "OSError while communicating with Elegoo printer: [Errno %s] %s",
                 e.errno,
