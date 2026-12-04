@@ -30,12 +30,14 @@
           "cc2_access_code": "Kod dostępu (opcjonalne)",
           "gcode_proxy_url": "URL proxy GCode (opcjonalne)",
           "proxy_host": "Host proxy (opcjonalne)",
-          "allow_printer_offline": "Drukarka jest często wyłączona"
+          "allow_printer_offline": "Drukarka jest często wyłączona",
+          "idle_poll_interval": "Interwał sprawdzania w bezczynności (sekundy)"
         },
         "data_description": {
           "gcode_proxy_url": "Bazowy URL elegoo-printer-proxy (host, host:port lub URL http(s); jeśli pominiesz schemat, zostanie użyty http). Pozostaw puste, aby wyłączyć.",
           "proxy_host": "Host proxy przekaźnikowego, przez które następuje połączenie (adres IP lub nazwa hosta). Pozostaw puste, aby połączyć się bezpośrednio z drukarką. Po ustawieniu sterowanie MQTT, wgrywanie g-kodu i kamera są kierowane przez proxy.",
-          "allow_printer_offline": "Ukończ konfigurację nawet wtedy, gdy drukarka jest niedostępna. Wszystkie encje pozostaną \"Unavailable\" (niedostępne), dopóki się nie włączy, zamiast zgłaszania przez integrację nieudanej konfiguracji. Uwaga: błędny adres IP lub nieosiągalna drukarka wyglądają wtedy dokładnie jak wyłączona drukarka."
+          "allow_printer_offline": "Ukończ konfigurację nawet wtedy, gdy drukarka jest niedostępna. Wszystkie encje pozostaną \"Unavailable\" (niedostępne), dopóki się nie włączy, zamiast zgłaszania przez integrację nieudanej konfiguracji. Uwaga: błędny adres IP lub nieosiągalna drukarka wyglądają wtedy dokładnie jak wyłączona drukarka.",
+          "idle_poll_interval": "Jak często sprawdzać drukarkę, która nic nie robi. Drukarka, która drukuje, daje pauzę, wyrównuje, homuje lub przesyła plik, jest zawsze sprawdzana co 2 sekundy. Większa liczba utrzymuje bazę danych Home Assistant w małym rozmiarze, ponieważ temperatury bezczynnej drukarki zmieniają się o setne stopnia i każda zmiana jest zapisywana; mniejsza liczba sprawia, że dopiero co rozpoczęte drukowanie pojawia się szybciej."
         }
       },
       "mqtt_options": {
@@ -46,13 +48,15 @@
           "external_ip": "Zewnętrzny adres (opcjonalne, zaawansowane ustawienia sieciowe)",
           "mqtt_external_host": "Host zewnętrznego brokera MQTT (opcjonalne)",
           "mqtt_external_port": "Port zewnętrznego brokera MQTT (opcjonalne)",
-          "allow_printer_offline": "Drukarka jest często wyłączona"
+          "allow_printer_offline": "Drukarka jest często wyłączona",
+          "idle_poll_interval": "Interwał sprawdzania w bezczynności (sekundy)"
         },
         "data_description": {
           "external_ip": "Nadpisz automatycznie wykryty adres adresem IP lub nazwą hosta. Pozostaw puste dla automatycznego wykrywania. Użyj do konfiguracji Kubernetes/Docker lub gdy jesteś za odwróconym proxy. Porty 3030 i 3031 zostaną dodane automatycznie.",
           "mqtt_external_host": "Wskaż istniejącego brokera MQTT (np. Mosquitto) zamiast uruchamiać wbudowanego. Pozostaw puste, aby używać wbudowanego brokera.",
           "mqtt_external_port": "Port zewnętrznego brokera MQTT podanego powyżej. Domyślnie 1883, jeśli pozostanie puste.",
-          "allow_printer_offline": "Ukończ konfigurację nawet wtedy, gdy drukarka jest niedostępna. Wszystkie encje pozostaną \"Unavailable\" (niedostępne), dopóki się nie włączy, zamiast zgłaszania przez integrację nieudanej konfiguracji. Uwaga: błędny adres IP lub nieosiągalna drukarka wyglądają wtedy dokładnie jak wyłączona drukarka."
+          "allow_printer_offline": "Ukończ konfigurację nawet wtedy, gdy drukarka jest niedostępna. Wszystkie encje pozostaną \"Unavailable\" (niedostępne), dopóki się nie włączy, zamiast zgłaszania przez integrację nieudanej konfiguracji. Uwaga: błędny adres IP lub nieosiągalna drukarka wyglądają wtedy dokładnie jak wyłączona drukarka.",
+          "idle_poll_interval": "Jak często sprawdzać drukarkę, która nic nie robi. Drukarka, która drukuje, daje pauzę, wyrównuje, homuje lub przesyła plik, jest zawsze sprawdzana co 2 sekundy. Większa liczba utrzymuje bazę danych Home Assistant w małym rozmiarze, ponieważ temperatury bezczynnej drukarki zmieniają się o setne stopnia i każda zmiana jest zapisywana; mniejsza liczba sprawia, że dopiero co rozpoczęte drukowanie pojawia się szybciej."
         }
       },
       "websocket_options": {
@@ -64,14 +68,16 @@
           "has_canvas": "Canvas/AMS zainstalowane",
           "gcode_proxy_url": "URL proxy GCode (opcjonalne)",
           "external_ip": "Zewnętrzny adres (opcjonalne, zaawansowane ustawienia sieciowe)",
-          "allow_printer_offline": "Drukarka jest często wyłączona"
+          "allow_printer_offline": "Drukarka jest często wyłączona",
+          "idle_poll_interval": "Interwał sprawdzania w bezczynności (sekundy)"
         },
         "data_description": {
           "proxy_enabled": "Kieruje polecenia drukarki i strumień kamery przez jedno połączenie w Home Assistant, omijając limit jednoczesnych połączeń drukarki.",
           "has_canvas": "Włącza encje filamentu dla każdego gniazda podłączonej jednostki Canvas (AMS) multi-materiałowej.",
           "gcode_proxy_url": "Bazowy URL elegoo-printer-proxy (host, host:port lub URL http(s). Jeśli pominiesz schemat, zostanie użyty HTTP). Pozostaw puste, aby wyłączyć.",
           "external_ip": "Używany tylko przez wbudowany serwer proxy: adres, którego inne urządzenia powinny użyć, aby się z nim połączyć. Pozostaw puste dla automatycznego wykrywania adresu Home Assistant. Dla konfiguracji Kubernetes/Docker lub odwróconego proxy. Porty 3030 i 3031 zostaną dodane automatycznie.",
-          "allow_printer_offline": "Ukończ konfigurację nawet wtedy, gdy drukarka jest niedostępna. Wszystkie encje pozostaną \"Unavailable\" (niedostępne), dopóki się nie włączy, zamiast zgłaszania przez integrację nieudanej konfiguracji. Uwaga: błędny adres IP lub nieosiągalna drukarka wyglądają wtedy dokładnie jak wyłączona drukarka."
+          "allow_printer_offline": "Ukończ konfigurację nawet wtedy, gdy drukarka jest niedostępna. Wszystkie encje pozostaną \"Unavailable\" (niedostępne), dopóki się nie włączy, zamiast zgłaszania przez integrację nieudanej konfiguracji. Uwaga: błędny adres IP lub nieosiągalna drukarka wyglądają wtedy dokładnie jak wyłączona drukarka.",
+          "idle_poll_interval": "Jak często sprawdzać drukarkę, która nic nie robi. Drukarka, która drukuje, daje pauzę, wyrównuje, homuje lub przesyła plik, jest zawsze sprawdzana co 2 sekundy. Większa liczba utrzymuje bazę danych Home Assistant w małym rozmiarze, ponieważ temperatury bezczynnej drukarki zmieniają się o setne stopnia i każda zmiana jest zapisywana; mniejsza liczba sprawia, że dopiero co rozpoczęte drukowanie pojawia się szybciej."
         }
       }
     }
