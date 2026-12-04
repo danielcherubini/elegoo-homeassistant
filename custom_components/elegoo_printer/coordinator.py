@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from math import isfinite
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -14,19 +15,49 @@ from custom_components.elegoo_printer.cc2.client import ElegooCC2Client
 from custom_components.elegoo_printer.const import (
     CONF_HAS_CANVAS,
     CONF_ID,
+    CONF_IDLE_POLL_INTERVAL,
+    DEFAULT_IDLE_POLL_INTERVAL_SECONDS,
     DOMAIN,
+    IDLE_POLL_INTERVAL_MAX_SECONDS,
+    IDLE_POLL_INTERVAL_MIN_SECONDS,
     LOGGER,
+    POLL_INTERVAL_ACTIVE_SECONDS,
+    POLL_INTERVAL_OFFLINE_SECONDS,
 )
 from custom_components.elegoo_printer.sdcp.exceptions import (
     PRINT_TRANSPORT_ERRORS,
     ElegooPrinterNotConnectedError,
 )
-from custom_components.elegoo_printer.sdcp.models.enums import TransportType
+from custom_components.elegoo_printer.sdcp.models.enums import (
+    ElegooMachineStatus,
+    TransportType,
+)
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from .data import ElegooPrinterConfigEntry
+
+
+def _clamp_poll_interval(raw: object) -> float:
+    """
+    Turn a stored option into a usable number of seconds.
+
+    A hand-edited ``entry.data`` can hold anything, and a coordinator that
+    raises in ``__init__`` fails the whole config entry, so an unusable value
+    falls back to the default rather than propagating.
+    """
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError):
+        return float(DEFAULT_IDLE_POLL_INTERVAL_SECONDS)
+    # ``timedelta(seconds=nan)`` raises ValueError, and ±inf overflows it, so
+    # a non-finite number must fall back like any other unusable value.
+    if not isfinite(seconds):
+        return float(DEFAULT_IDLE_POLL_INTERVAL_SECONDS)
+    return min(
+        max(seconds, IDLE_POLL_INTERVAL_MIN_SECONDS), IDLE_POLL_INTERVAL_MAX_SECONDS
+    )
 
 
 # https://developers.home-assistant.io/docs/integration_fetching_data#coordinated-single-api-poll-for-data-for-all-entities
@@ -43,6 +74,11 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
         # so a Canvas toggle set after initial setup is honored.
         merged_config = {**entry.data, **(entry.options or {})}
         self._has_canvas = merged_config.get(CONF_HAS_CANVAS, False)
+        # An idle printer needs no fast polling (#470); the option is read once
+        # here and an options save reloads the entry, so it takes effect there.
+        self._idle_poll_interval = timedelta(
+            seconds=_clamp_poll_interval(merged_config.get(CONF_IDLE_POLL_INTERVAL))
+        )
         self._last_firmware_check: datetime | None = None
         self._firmware_check_interval = timedelta(hours=12)  # Check every 12 hours
         self._last_canvas_check: datetime | None = None
@@ -54,7 +90,7 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             LOGGER,
             config_entry=entry,
             name=f"{entry.title}",
-            update_interval=timedelta(seconds=2),
+            update_interval=timedelta(seconds=POLL_INTERVAL_ACTIVE_SECONDS),
         )
 
     @callback
@@ -90,8 +126,26 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
         Nothing is listening yet, so there is no notification to send either.
         """
         self.online = False
-        self.update_interval = timedelta(seconds=30)
+        self.update_interval = timedelta(seconds=POLL_INTERVAL_OFFLINE_SECONDS)
         self.last_update_success = False
+
+    @staticmethod
+    def _printer_is_busy(data: Any) -> bool:
+        """
+        Whether the printer is doing something that needs fast polling (#470).
+
+        Anything other than a reported ``IDLE`` counts as busy, ``None``
+        included: ``from_int``/``from_list`` return ``None`` for an empty,
+        multi-element or unrecognised ``CurrentStatus``, and a printer we cannot
+        read is worth polling fast rather than leaving slow.
+
+        ``print_info.status`` is deliberately not consulted: it keeps terminal
+        values (``COMPLETE``, ``STOPPED``) after a job ends, which would pin a
+        printer that has finished printing at the busy cadence forever.
+        """
+        status = data.status if data is not None else None
+        current = status.current_status if status is not None else None
+        return current is not ElegooMachineStatus.IDLE
 
     def _ensure_connected(self, api: Any) -> None:
         """
@@ -123,7 +177,7 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             msg = "Printer not connected, cannot fetch data."
             raise ElegooPrinterNotConnectedError(msg)
 
-    async def _async_update_data(self) -> Any:
+    async def _async_update_data(self) -> Any:  # noqa: PLR0915  # #470's busy/idle interval pick is the 51st statement
         """
         Asynchronously fetches and updates the latest attributes and status from the Elegoo printer.
 
@@ -179,8 +233,13 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             self._sync_device_firmware()
 
             self.online = True
-            if self.update_interval != timedelta(seconds=2):
-                self.update_interval = timedelta(seconds=2)
+            interval = (
+                timedelta(seconds=POLL_INTERVAL_ACTIVE_SECONDS)
+                if self._printer_is_busy(self.data)
+                else self._idle_poll_interval
+            )
+            if self.update_interval != interval:
+                self.update_interval = interval
             return self.data  # noqa: TRY300
         except PRINT_TRANSPORT_ERRORS as e:
             # One INFO line per live-to-offline transition, DEBUG for every
@@ -188,8 +247,8 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             was_online = self.online
             self.online = False
             self._log_failed_poll(e, was_online=was_online)
-            if self.update_interval != timedelta(seconds=30):
-                self.update_interval = timedelta(seconds=30)
+            if self.update_interval != timedelta(seconds=POLL_INTERVAL_OFFLINE_SECONDS):
+                self.update_interval = timedelta(seconds=POLL_INTERVAL_OFFLINE_SECONDS)
 
             try:
                 await self.config_entry.runtime_data.api.reconnect()
