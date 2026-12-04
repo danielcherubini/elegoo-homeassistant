@@ -30,12 +30,14 @@
           "cc2_access_code": "存取碼（選填）",
           "gcode_proxy_url": "GCode 代理伺服器 URL（選填）",
           "proxy_host": "代理伺服器主機（選填）",
-          "allow_printer_offline": "印表機經常關機"
+          "allow_printer_offline": "印表機經常關機",
+          "idle_poll_interval": "閒置輪詢間隔（秒）"
         },
         "data_description": {
           "gcode_proxy_url": "elegoo-printer-proxy 的基礎 URL（主機、主機:連接埠，或 http(s) URL；省略通訊協定時使用 HTTP）。留空則停用。",
           "proxy_host": "用來連線的轉送代理伺服器主機（IP 或主機名稱）。留空則直接連線到印表機。設定後，MQTT 控制、G-code 上傳與攝影機都會經由該代理伺服器傳送。",
-          "allow_printer_offline": "即使無法連線到印表機也完成設定。在印表機開機前，所有實體都會維持「無法使用」，而不是由整合回報設定失敗。注意：IP 位址錯誤或印表機無法連線時，看起來會與印表機關機相同。"
+          "allow_printer_offline": "即使無法連線到印表機也完成設定。在印表機開機前，所有實體都會維持「無法使用」，而不是由整合回報設定失敗。注意：IP 位址錯誤或印表機無法連線時，看起來會與印表機關機相同。",
+          "idle_poll_interval": "印表機沒有任何動作的時候，多久檢查一次。正在列印、暫停、調平、歸位或傳輸檔案的印表機，一律每 2 秒檢查一次。數值越大，Home Assistant 資料庫就越小，因為閒置印表機的溫度會以百分之一度的幅度飄移，而且每次變化都會被記錄；數值越小，剛開始的列印越快出現。"
         }
       },
       "mqtt_options": {
@@ -46,13 +48,15 @@
           "external_ip": "外部位址（選填，適用於進階網路環境）",
           "mqtt_external_host": "外部 MQTT 代理主機（選填）",
           "mqtt_external_port": "外部 MQTT 代理連接埠（選填）",
-          "allow_printer_offline": "印表機經常關機"
+          "allow_printer_offline": "印表機經常關機",
+          "idle_poll_interval": "閒置輪詢間隔（秒）"
         },
         "data_description": {
           "external_ip": "以 IP 位址或主機名稱覆寫自動偵測到的位址。留空則自動偵測。適用於 Kubernetes/Docker 環境，或位於反向代理後方的情況。連接埠 3030 與 3031 會自動附加。",
           "mqtt_external_host": "指向既有的 MQTT 代理（例如 Mosquitto），而不啟動內建代理。留空則使用內建代理。",
           "mqtt_external_port": "上方指定之外部 MQTT 代理的連接埠。留空則預設為 1883。",
-          "allow_printer_offline": "即使無法連線到印表機也完成設定。在印表機開機前，所有實體都會維持「無法使用」，而不是由整合回報設定失敗。注意：IP 位址錯誤或印表機無法連線時，看起來會與印表機關機相同。"
+          "allow_printer_offline": "即使無法連線到印表機也完成設定。在印表機開機前，所有實體都會維持「無法使用」，而不是由整合回報設定失敗。注意：IP 位址錯誤或印表機無法連線時，看起來會與印表機關機相同。",
+          "idle_poll_interval": "印表機沒有任何動作的時候，多久檢查一次。正在列印、暫停、調平、歸位或傳輸檔案的印表機，一律每 2 秒檢查一次。數值越大，Home Assistant 資料庫就越小，因為閒置印表機的溫度會以百分之一度的幅度飄移，而且每次變化都會被記錄；數值越小，剛開始的列印越快出現。"
         }
       },
       "websocket_options": {
@@ -64,14 +68,16 @@
           "has_canvas": "已安裝 Canvas/AMS",
           "gcode_proxy_url": "GCode 代理伺服器 URL（選填）",
           "external_ip": "外部位址（選填，適用於進階網路環境）",
-          "allow_printer_offline": "印表機經常關機"
+          "allow_printer_offline": "印表機經常關機",
+          "idle_poll_interval": "閒置輪詢間隔（秒）"
         },
         "data_description": {
           "proxy_enabled": "將印表機指令與攝影機串流經由 Home Assistant 內的單一連線傳送，以避開印表機對同時連線數的限制。",
           "has_canvas": "為已連接的 Canvas（AMS）多色供料裝置啟用各槽位的耗材實體。",
           "gcode_proxy_url": "elegoo-printer-proxy 的基礎 URL（主機、主機:連接埠，或 http(s) URL；省略通訊協定時使用 HTTP）。留空則停用。",
           "external_ip": "僅供內建代理伺服器使用：其他裝置用來連線到它的位址。留空則自動偵測此 Home Assistant 的位址。適用於 Kubernetes/Docker 或反向代理環境。連接埠 3030 與 3031 會自動附加。",
-          "allow_printer_offline": "即使無法連線到印表機也完成設定。在印表機開機前，所有實體都會維持「無法使用」，而不是由整合回報設定失敗。注意：IP 位址錯誤或印表機無法連線時，看起來會與印表機關機相同。"
+          "allow_printer_offline": "即使無法連線到印表機也完成設定。在印表機開機前，所有實體都會維持「無法使用」，而不是由整合回報設定失敗。注意：IP 位址錯誤或印表機無法連線時，看起來會與印表機關機相同。",
+          "idle_poll_interval": "印表機沒有任何動作的時候，多久檢查一次。正在列印、暫停、調平、歸位或傳輸檔案的印表機，一律每 2 秒檢查一次。數值越大，Home Assistant 資料庫就越小，因為閒置印表機的溫度會以百分之一度的幅度飄移，而且每次變化都會被記錄；數值越小，剛開始的列印越快出現。"
         }
       }
     }

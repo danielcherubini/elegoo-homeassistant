@@ -30,12 +30,14 @@
           "cc2_access_code": "Zugangscode (optional)",
           "gcode_proxy_url": "GCode-Proxy-URL (optional)",
           "proxy_host": "Proxy-Host (optional)",
-          "allow_printer_offline": "Drucker ist oft ausgeschaltet"
+          "allow_printer_offline": "Drucker ist oft ausgeschaltet",
+          "idle_poll_interval": "Abfrageintervall im Leerlauf (Sekunden)"
         },
         "data_description": {
           "gcode_proxy_url": "Basis-URL des elegoo-printer-proxy (Host, Host:Port oder http(s)-URL; ohne Schema wird http verwendet). Leer lassen, um zu deaktivieren.",
           "proxy_host": "Host eines Forward-Proxy, über den verbunden wird (IP oder Hostname). Leer lassen, um direkt mit dem Drucker zu verbinden. Wenn gesetzt, werden MQTT-Steuerung, g-Code-Uploads und die Kamera über den Proxy geleitet.",
-          "allow_printer_offline": "Einrichtung abschließen, auch wenn der Drucker nicht erreichbar ist. Alle Entitäten bleiben \"Unavailable\" (nicht verfügbar), bis er eingeschaltet wird, statt dass die Integration eine fehlgeschlagene Einrichtung meldet. Hinweis: Eine falsche IP-Adresse oder ein unerreichbarer Drucker sieht dann genauso aus wie ein ausgeschalteter."
+          "allow_printer_offline": "Einrichtung abschließen, auch wenn der Drucker nicht erreichbar ist. Alle Entitäten bleiben \"Unavailable\" (nicht verfügbar), bis er eingeschaltet wird, statt dass die Integration eine fehlgeschlagene Einrichtung meldet. Hinweis: Eine falsche IP-Adresse oder ein unerreichbarer Drucker sieht dann genauso aus wie ein ausgeschalteter.",
+          "idle_poll_interval": "Wie oft ein Drucker abgefragt wird, der nichts tut. Ein Drucker, der druckt, pausiert, ausrichtet, eine Referenzfahrt ausführt oder eine Datei überträgt, wird immer alle 2 Sekunden abgefragt. Ein höherer Wert hält die Home-Assistant-Datenbank klein, weil die Temperaturen eines Druckers im Leerlauf um Hundertstel Grad schwanken und jede Änderung aufgezeichnet wird; ein niedrigerer Wert zeigt einen gerade gestarteten Druck früher an."
         }
       },
       "mqtt_options": {
@@ -46,13 +48,15 @@
           "external_ip": "Externe Adresse (optional, für erweiterte Netzwerkkonfigurationen)",
           "mqtt_external_host": "Externer MQTT-Broker-Host (optional)",
           "mqtt_external_port": "Externer MQTT-Broker-Port (optional)",
-          "allow_printer_offline": "Drucker ist oft ausgeschaltet"
+          "allow_printer_offline": "Drucker ist oft ausgeschaltet",
+          "idle_poll_interval": "Abfrageintervall im Leerlauf (Sekunden)"
         },
         "data_description": {
           "external_ip": "Überschreiben Sie die automatisch erkannte Adresse mit einer IP-Adresse oder einem Hostnamen. Leer lassen für automatische Erkennung. Verwenden Sie dies für Kubernetes/Docker-Einrichtungen oder wenn hinter einem Reverse Proxy. Die Ports 3030 und 3031 werden automatisch angehängt.",
           "mqtt_external_host": "Weisen Sie auf einen bestehenden MQTT-Broker (z. B. Mosquitto) an, anstatt den eingebetteten zu starten. Leer lassen, um den integrierten Broker zu verwenden.",
           "mqtt_external_port": "Port für den oben angegebenen externen MQTT-Broker. Standardmäßig 1883, wenn leer gelassen.",
-          "allow_printer_offline": "Einrichtung abschließen, auch wenn der Drucker nicht erreichbar ist. Alle Entitäten bleiben \"Unavailable\" (nicht verfügbar), bis er eingeschaltet wird, statt dass die Integration eine fehlgeschlagene Einrichtung meldet. Hinweis: Eine falsche IP-Adresse oder ein unerreichbarer Drucker sieht dann genauso aus wie ein ausgeschalteter."
+          "allow_printer_offline": "Einrichtung abschließen, auch wenn der Drucker nicht erreichbar ist. Alle Entitäten bleiben \"Unavailable\" (nicht verfügbar), bis er eingeschaltet wird, statt dass die Integration eine fehlgeschlagene Einrichtung meldet. Hinweis: Eine falsche IP-Adresse oder ein unerreichbarer Drucker sieht dann genauso aus wie ein ausgeschalteter.",
+          "idle_poll_interval": "Wie oft ein Drucker abgefragt wird, der nichts tut. Ein Drucker, der druckt, pausiert, ausrichtet, eine Referenzfahrt ausführt oder eine Datei überträgt, wird immer alle 2 Sekunden abgefragt. Ein höherer Wert hält die Home-Assistant-Datenbank klein, weil die Temperaturen eines Druckers im Leerlauf um Hundertstel Grad schwanken und jede Änderung aufgezeichnet wird; ein niedrigerer Wert zeigt einen gerade gestarteten Druck früher an."
         }
       },
       "websocket_options": {
@@ -64,14 +68,16 @@
           "has_canvas": "Canvas/AMS installiert",
           "gcode_proxy_url": "GCode-Proxy-URL (optional)",
           "external_ip": "Externe Adresse (optional, für erweiterte Netzwerkkonfigurationen)",
-          "allow_printer_offline": "Drucker ist oft ausgeschaltet"
+          "allow_printer_offline": "Drucker ist oft ausgeschaltet",
+          "idle_poll_interval": "Abfrageintervall im Leerlauf (Sekunden)"
         },
         "data_description": {
           "proxy_enabled": "Leitet Druckerbefehle und den Kamera-Stream über eine einzelne Verbindung in Home Assistant, um die Begrenzung gleichzeitiger Verbindungen des Druckers zu umgehen.",
           "has_canvas": "Aktiviert Filament-Entitäten pro Slot für eine angeschlossene Canvas (AMS) Multi-Material-Einheit.",
           "gcode_proxy_url": "Basis-URL des elegoo-printer-proxy (Host, Host:Port oder http(s)-URL. Ohne Schema wird HTTP verwendet). Leer lassen, um zu deaktivieren.",
           "external_ip": "Wird nur vom integrierten Proxy-Server verwendet: die Adresse, die andere Geräte verwenden sollen, um ihn zu erreichen. Leer lassen zur automatischen Erkennung der Home Assistant-Adresse. Für Kubernetes/Docker- oder Reverse-Proxy-Einrichtungen. Ports 3030 und 3031 werden automatisch angehängt.",
-          "allow_printer_offline": "Einrichtung abschließen, auch wenn der Drucker nicht erreichbar ist. Alle Entitäten bleiben \"Unavailable\" (nicht verfügbar), bis er eingeschaltet wird, statt dass die Integration eine fehlgeschlagene Einrichtung meldet. Hinweis: Eine falsche IP-Adresse oder ein unerreichbarer Drucker sieht dann genauso aus wie ein ausgeschalteter."
+          "allow_printer_offline": "Einrichtung abschließen, auch wenn der Drucker nicht erreichbar ist. Alle Entitäten bleiben \"Unavailable\" (nicht verfügbar), bis er eingeschaltet wird, statt dass die Integration eine fehlgeschlagene Einrichtung meldet. Hinweis: Eine falsche IP-Adresse oder ein unerreichbarer Drucker sieht dann genauso aus wie ein ausgeschalteter.",
+          "idle_poll_interval": "Wie oft ein Drucker abgefragt wird, der nichts tut. Ein Drucker, der druckt, pausiert, ausrichtet, eine Referenzfahrt ausführt oder eine Datei überträgt, wird immer alle 2 Sekunden abgefragt. Ein höherer Wert hält die Home-Assistant-Datenbank klein, weil die Temperaturen eines Druckers im Leerlauf um Hundertstel Grad schwanken und jede Änderung aufgezeichnet wird; ein niedrigerer Wert zeigt einen gerade gestarteten Druck früher an."
         }
       }
     }

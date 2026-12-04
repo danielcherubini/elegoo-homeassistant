@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import voluptuous as vol
 from homeassistant import config_entries
-from homeassistant.const import CONF_IP_ADDRESS
+from homeassistant.const import CONF_IP_ADDRESS, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import PlatformNotReady
 from homeassistant.helpers import selector
@@ -31,13 +31,17 @@ from .const import (
     CONF_EXTERNAL_IP,
     CONF_GCODE_PROXY_URL,
     CONF_HAS_CANVAS,
+    CONF_IDLE_POLL_INTERVAL,
     CONF_MQTT_EXTERNAL_HOST,
     CONF_MQTT_EXTERNAL_PORT,
     CONF_PROXY_ENABLED,
     CONF_PROXY_HOST,
     CONF_SERIAL,
     CONFIG_VERSION_5,
+    DEFAULT_IDLE_POLL_INTERVAL_SECONDS,
     DOMAIN,
+    IDLE_POLL_INTERVAL_MAX_SECONDS,
+    IDLE_POLL_INTERVAL_MIN_SECONDS,
     LOGGER,
     WEBSOCKET_PORT,
 )
@@ -2110,6 +2114,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             printer_data[CONF_ALLOW_PRINTER_OFFLINE] = bool(
                 user_input.get(CONF_ALLOW_PRINTER_OFFLINE, False)
             )
+            self._stamp_idle_poll_interval(printer_data, user_input)
 
             return self.async_create_entry(
                 title=printer.name,
@@ -2126,7 +2131,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
 
     @staticmethod
     def _cc2_options_schema() -> dict:
-        return {
+        schema: dict = {
             vol.Required(CONF_IP_ADDRESS): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
             ),
@@ -2143,6 +2148,69 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_ALLOW_PRINTER_OFFLINE, default=False
             ): selector.BooleanSelector(selector.BooleanSelectorConfig()),
         }
+        ElegooOptionsFlowHandler._add_idle_poll_interval_field(schema)
+        return schema
+
+    @staticmethod
+    def _add_idle_poll_interval_field(schema: dict) -> None:
+        """
+        Append the idle-polling number field to an options schema (#470).
+
+        Every transport's options form carries this field, and there is no shared
+        schema builder between them, so one mutating helper is what keeps the
+        three from drifting apart. It appends rather than returning a key/value
+        pair because two of the three schemas are dict *literals* that have to
+        become a local first.
+
+        The mode is ``BOX``, not the selector's ``SLIDER`` default: a 5-to-3600
+        range cannot be dragged usefully. The bounds are enforced by the selector
+        itself (``NumberSelector.__call__`` raises ``vol.Invalid`` outside them),
+        so the save paths deliberately do not re-check them; the coordinator
+        clamps again on read for values that predate the field.
+
+        Arguments:
+            schema: The options schema to append the field to, in place.
+
+        """
+        schema[
+            vol.Required(
+                CONF_IDLE_POLL_INTERVAL, default=DEFAULT_IDLE_POLL_INTERVAL_SECONDS
+            )
+        ] = selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=IDLE_POLL_INTERVAL_MIN_SECONDS,
+                max=IDLE_POLL_INTERVAL_MAX_SECONDS,
+                step=5,
+                unit_of_measurement=UnitOfTime.SECONDS,
+                mode=selector.NumberSelectorMode.BOX,
+            )
+        )
+
+    @staticmethod
+    def _stamp_idle_poll_interval(printer_data: dict, user_input: dict) -> None:
+        """
+        Write the typed idle interval into the payload about to be saved (#470).
+
+        Every save path has to re-stamp the value from ``user_input`` rather than
+        trust the printer: ``Printer.to_dict`` only emits keys the model owns, and
+        the idle interval is not one of them, so the number the user just typed is
+        not in ``printer_data`` at all -- the same reason
+        ``CONF_ALLOW_PRINTER_OFFLINE`` is re-stamped beside it. A save path that
+        forgets this loses the user's setting silently the next time they open the
+        Options form, which is the regression this option is most likely to
+        introduce (see ``tests/test_idle_poll_interval_options.py``).
+
+        The value is stored as a ``float`` because that is what the number
+        selector hands back; the coordinator clamps it again on read.
+
+        Arguments:
+            printer_data: The payload being assembled, mutated in place.
+            user_input: The validated form submission for this step.
+
+        """
+        printer_data[CONF_IDLE_POLL_INTERVAL] = float(
+            user_input.get(CONF_IDLE_POLL_INTERVAL, DEFAULT_IDLE_POLL_INTERVAL_SECONDS)
+        )
 
     @staticmethod
     def _suggested_with_normalized_proxy(settings: dict) -> dict:
@@ -2178,6 +2246,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_ALLOW_PRINTER_OFFLINE, default=False
             ): selector.BooleanSelector(selector.BooleanSelectorConfig()),
         }
+        self._add_idle_poll_interval_field(data_schema)
 
         async def _process_mqtt_options_input(
             user_input: dict[str, Any],
@@ -2226,6 +2295,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             printer_data[CONF_ALLOW_PRINTER_OFFLINE] = bool(
                 user_input.get(CONF_ALLOW_PRINTER_OFFLINE, False)
             )
+            self._stamp_idle_poll_interval(printer_data, user_input)
 
             return self.async_create_entry(
                 title=printer.name,
@@ -2331,6 +2401,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
                 else:
                     printer_data.pop(CONF_GCODE_PROXY_URL, None)
                 printer_data[CONF_ALLOW_PRINTER_OFFLINE] = allow_offline
+                self._stamp_idle_poll_interval(printer_data, user_input)
                 return self.async_create_entry(
                     title=tested_printer.name,
                     data=printer_data,
@@ -2401,6 +2472,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
         printer_data[CONF_ALLOW_PRINTER_OFFLINE] = bool(
             user_input.get(CONF_ALLOW_PRINTER_OFFLINE, False)
         )
+        self._stamp_idle_poll_interval(printer_data, user_input)
         return self.async_create_entry(
             title=printer.name,
             data=printer_data,
@@ -2434,4 +2506,5 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
         schema[vol.Required(CONF_ALLOW_PRINTER_OFFLINE, default=False)] = (
             selector.BooleanSelector(selector.BooleanSelectorConfig())
         )
+        ElegooOptionsFlowHandler._add_idle_poll_interval_field(schema)
         return schema

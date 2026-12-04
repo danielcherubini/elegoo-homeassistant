@@ -215,6 +215,12 @@ A printer that is normally powered down — off at the wall, or switched by a **
 
 **The trade-off:** with this option on, a **wrong IP address or an unreachable printer looks exactly like a switched-off one**. If a printer never comes back after you power it on, search the Home Assistant log for **`without a connection`** — the integration logs that line once, at setup, and it is your only clue that the address may simply be wrong.
 
+### Polling an idle printer
+
+A printer that is **doing something** — printing, pausing, levelling, homing, transferring a file — is checked **every 2 seconds**. A printer that is **idle** is now checked **every 30 seconds** by default, and that number is yours to change: **Settings → Devices & Services → Elegoo Printers → Options → Idle polling interval (seconds)**, anywhere from **5 to 3600 seconds**, and saving the options applies it **straight away** with no restart. It exists because an idle printer's temperature still drifts by hundredths of a degree, Home Assistant records every one of those changes, and a printer that does nothing all day can end up **dominating your recorder database**.
+
+**The trade-off:** everything we learn by asking is seen up to **one idle interval late** — a print you start, a new thumbnail, a finished print, and a printer you have just switched on are all noticed on the next poll. A printer whose status the integration can't read at all is treated as busy, so a printer we can't see never quietly slows down — but a **Centauri Carbon 2** that reports a status code this version doesn't recognise is read as **Idle**, and so is polled at the slow cadence. If a Carbon 2 looks stuck on **Idle**, or its progress lags after a firmware update, lower its idle interval.
+
 ### ⚠️ Firmware v1.1.29 Bug Notice
 Elegoo firmware **v1.1.29** contains a bug preventing remote control of lights and temperatures **while a print is in progress**. This is a firmware limitation; if you require these features during prints, consider using v1.1.25 if available for your model.
 
