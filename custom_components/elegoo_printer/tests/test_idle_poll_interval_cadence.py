@@ -278,6 +278,39 @@ async def test_an_oserror_poll_keeps_the_offline_interval_whatever_the_option_sa
     assert coordinator.update_interval == timedelta(seconds=30)
 
 
+async def test_an_unexpected_error_poll_drops_to_the_retry_cadence(
+    hass: MagicMock, entry: SimpleNamespace
+) -> None:
+    """
+    An error outside the two named families still counts as a failed poll (#470).
+
+    The two written branches cover transport errors and ``OSError``. Anything
+    else -- a parse error on a malformed frame, a ``KeyError`` on a payload whose
+    shape changed -- escapes to Home Assistant's own catch-all, which marks the
+    refresh failed but touches neither ``online`` nor ``update_interval``. Before
+    #470 the interval a successful poll left behind was always 2s, so that was
+    cheap; now an idle poll can leave an hour, and a half-broken printer would be
+    retried once an hour while still being called online.
+    """
+    entry.options = {CONF_IDLE_POLL_INTERVAL: 3600}
+    entry.runtime_data.api.async_get_printer_data.return_value = _status([0])
+
+    coordinator = _make_coordinator(hass, entry)
+    await coordinator.async_refresh()
+    # The precondition this test exists for: a successful idle poll really did
+    # leave the coordinator waiting an hour.
+    assert coordinator.update_interval == timedelta(seconds=3600)
+
+    entry.runtime_data.api.async_get_printer_data.side_effect = RuntimeError("boom")
+    # ``async_refresh`` folds the re-raised exception into
+    # ``last_update_success``, so there is nothing to catch here.
+    await coordinator.async_refresh()
+
+    assert coordinator.update_interval == timedelta(seconds=30)
+    assert coordinator.online is False
+    assert coordinator.last_update_success is False
+
+
 def test_clamp_poll_interval_rejects_values_that_are_not_numbers() -> None:
     """
     Nothing a hand-edited entry can hold reaches ``timedelta`` intact.
@@ -305,5 +338,8 @@ def test_clamp_poll_interval_clamps_and_passes_usable_values() -> None:
     assert _clamp_poll_interval(0) == 5.0
     assert _clamp_poll_interval(-1) == 5.0
     assert _clamp_poll_interval(3601) == 3600.0
+    # The clamped value is the bound, which is an `int` on its own; the return
+    # is wrapped so it matches the `-> float` annotation.
+    assert type(_clamp_poll_interval(3601)) is float
     assert _clamp_poll_interval(45) == 45.0
     assert _clamp_poll_interval(45.5) == 45.5

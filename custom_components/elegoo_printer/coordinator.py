@@ -61,8 +61,11 @@ def _clamp_poll_interval(raw: object) -> float:
     # a non-finite number must fall back like any other unusable value.
     if not isfinite(seconds):
         return float(DEFAULT_IDLE_POLL_INTERVAL_SECONDS)
-    return min(
-        max(seconds, IDLE_POLL_INTERVAL_MIN_SECONDS), IDLE_POLL_INTERVAL_MAX_SECONDS
+    return float(
+        min(
+            max(seconds, IDLE_POLL_INTERVAL_MIN_SECONDS),
+            IDLE_POLL_INTERVAL_MAX_SECONDS,
+        )
     )
 
 
@@ -167,7 +170,7 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
         """
         Set #171's fixed 30 s retry cadence for a poll that did not answer.
 
-        Both failure branches of ``_async_update_data`` need it, and neither may
+        All three failure branches of ``_async_update_data`` need it, and none may
         leave the previous poll's interval in place: since #470 a *successful*
         poll can leave ``update_interval`` at the idle interval, up to an hour,
         and a printer that stopped answering is not idle -- it is unreachable, and
@@ -207,7 +210,7 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             msg = "Printer not connected, cannot fetch data."
             raise ElegooPrinterNotConnectedError(msg)
 
-    async def _async_update_data(self) -> Any:
+    async def _async_update_data(self) -> Any:  # noqa: PLR0915  # the three failure branches (#470) each cost statements
         """
         Asynchronously fetches and updates the latest attributes and status from the Elegoo printer.
 
@@ -301,6 +304,14 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             )
             msg = f"Unexpected Error: {e.strerror}"
             raise UpdateFailed(msg) from e
+        except Exception:
+            # Anything outside the two named families still means this poll did
+            # not answer. Leaving #470's idle interval in place would retry a
+            # half-broken printer once an hour, and `online` would keep claiming
+            # it is fine. Re-raise so core still logs it as an unexpected error.
+            self.online = False
+            self._apply_retry_cadence()
+            raise
 
     def _sync_device_firmware(self) -> None:
         """

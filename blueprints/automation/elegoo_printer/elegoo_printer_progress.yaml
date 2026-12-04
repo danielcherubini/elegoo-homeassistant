@@ -209,6 +209,9 @@ action:
                 interruption-level: time-sensitive
 
       # Handle print status change notifications
+      # The same #470 replay race as the completion branch above: the status
+      # branch reads the trigger's own new state, not the live entity, which a
+      # batch of replayed transitions has already moved past.
       - conditions:
           - condition: template
             value_template: "{{ trigger.entity_id == print_status_entity }}"
@@ -218,14 +221,14 @@ action:
             value_template: "{{ enable_status_notifications }}"
           - condition: template
             value_template: >-
-              {{ states(print_status_entity) not in ['complete', 'stopped', 'stopping', 'idle', 'unknown', 'unavailable'] }}
+              {{ trigger.to_state.state not in ['complete', 'stopped', 'stopping', 'idle', 'unknown', 'unavailable'] }}
         sequence:
           - device_id: !input notify_device
             domain: mobile_app
             type: notify
             title: "Printer Status Update"
             message: >-
-              {% set status = states(print_status_entity) %}
+              {% set status = trigger.to_state.state %}
               {% set file_name = states(file_name_entity)|default('Unknown file', true) %}
               {% if status == 'homing' %}
                 🏠 Printer is homing
