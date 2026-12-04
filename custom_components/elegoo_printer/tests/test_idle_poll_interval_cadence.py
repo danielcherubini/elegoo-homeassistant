@@ -309,6 +309,10 @@ async def test_an_unexpected_error_poll_drops_to_the_retry_cadence(
     assert coordinator.update_interval == timedelta(seconds=30)
     assert coordinator.online is False
     assert coordinator.last_update_success is False
+    # The branch must re-raise the original, not wrap it: HA's ``except
+    # UpdateFailed`` path logs no traceback and would swallow the diagnostic
+    # this branch exists to keep.
+    assert isinstance(coordinator.last_exception, RuntimeError)
 
 
 def test_clamp_poll_interval_rejects_values_that_are_not_numbers() -> None:
