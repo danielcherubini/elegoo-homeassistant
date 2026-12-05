@@ -14,6 +14,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.httpx_client import get_async_client
+from homeassistant.helpers.redact import async_redact_data
 from httpx import HTTPStatusError, RequestError
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
@@ -310,7 +311,9 @@ class ElegooPrinterApiClient:
         """
         printer = Printer.from_dict(dict(config), config=config)
         proxy_server_enabled: bool = config.get(CONF_PROXY_ENABLED, False)
-        logger.debug("CONFIGURATION %s", config)
+        logger.debug(
+            "CONFIGURATION %s", async_redact_data(config, {CONF_CC2_ACCESS_CODE})
+        )
         self = ElegooPrinterApiClient(
             printer, config=config, logger=logger, hass=hass, config_entry=config_entry
         )
