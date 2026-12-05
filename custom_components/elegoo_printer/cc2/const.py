@@ -112,6 +112,9 @@ CC2_ERROR_MD5_FAILED = 9004
 CC2_REG_OK = "ok"
 CC2_REG_FAIL = "fail"
 CC2_REG_TOO_MANY_CLIENTS = "too many clients"
+# The printer still holds this client's session from a connection that dropped;
+# it lets go after a while, and a later attempt registers again.
+CC2_REG_ALREADY_REGISTERED = "already registered"
 
 # Machine status codes (different from SDCP)
 CC2_STATUS_INITIALIZING = 0

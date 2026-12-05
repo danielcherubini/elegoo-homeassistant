@@ -76,6 +76,7 @@ from .const import (
     CC2_MQTT_PORT,
     CC2_MQTT_USERNAME,
     CC2_PRINT_STATUS_TRANSITION_QUEUE_MAX,
+    CC2_REG_ALREADY_REGISTERED,
     CC2_REG_OK,
     CC2_REG_TOO_MANY_CLIENTS,
     CC2_REGISTRATION_TIMEOUT,
@@ -717,6 +718,9 @@ class ElegooCC2Client:
 
         # Auth failure tracking
         self._last_auth_failure: bool = False
+        # The last attempt logged in, but the printer still holds this
+        # client's previous session ("already registered")
+        self._still_registered: bool = False
 
         # Delayed disconnect
         self._disconnect_delay_task: asyncio.Task | None = None
@@ -825,8 +829,9 @@ class ElegooCC2Client:
             True if connection was successful, False otherwise.
 
         """
-        # Reset auth failure flag for fresh connection attempt
+        # Reset auth failure flags for fresh connection attempt
         self._last_auth_failure = False
+        self._still_registered = False
 
         if self.is_connected:
             self.logger.debug("Already connected to CC2 printer")
@@ -898,6 +903,11 @@ class ElegooCC2Client:
                 len(passwords_to_try),
                 auth_desc,
             )
+            # The password logged in; the printer just has not let go of the
+            # previous session yet, so another password would not help.
+            if self._still_registered:
+                await self.disconnect()
+                break
             # Stop trying only if a user-provided code failed auth — no
             # point falling back to defaults when the explicit code is wrong.
             # When cycling fallback passwords, keep going: the first may fail
@@ -908,6 +918,14 @@ class ElegooCC2Client:
             await self.disconnect()
 
         # All attempts failed
+        if self._still_registered:
+            self.logger.warning(
+                "CC2 printer %s still holds the connection that dropped; "
+                "it lets go after a minute or two, and the connection is "
+                "retried until then",
+                self.printer.name,
+            )
+            return False
         self.logger.error(
             "Failed to connect to CC2 printer %s after trying %d password(s). "
             "Please verify the access code in printer settings: "
@@ -1085,9 +1103,11 @@ class ElegooCC2Client:
             # Register with the printer
             registered = await self._register()
             if not registered:
-                self.logger.debug(
-                    "Registration failed. This usually indicates incorrect access code."
-                )
+                if not self._still_registered:
+                    self.logger.debug(
+                        "Registration failed. This usually indicates incorrect "
+                        "access code."
+                    )
                 return False
 
             self._is_registered = True
@@ -1284,25 +1304,33 @@ class ElegooCC2Client:
                 )
                 return False
 
-            # Check registration result
-            if self._registration_result:
-                error = self._registration_result.get("error", "")
-                if error == CC2_REG_OK:
-                    self.logger.info("Successfully registered with CC2 printer")
-                    return True
-                if error == CC2_REG_TOO_MANY_CLIENTS:
-                    self.logger.error(
-                        "Too many clients connected to CC2 printer. "
-                        "Close other connections and try again."
-                    )
-                    return False
-                self.logger.error("Registration failed: %s", error)
-                return False
-
-            return False
+            return self._registration_accepted(self._registration_result)
 
         finally:
             self._registration_event = None
+
+    def _registration_accepted(self, result: dict[str, Any] | None) -> bool:
+        """Read the printer's answer to a registration request."""
+        if not result:
+            return False
+        error = result.get("error", "")
+        if error == CC2_REG_OK:
+            self.logger.info("Successfully registered with CC2 printer")
+            return True
+        if error == CC2_REG_ALREADY_REGISTERED:
+            self.logger.debug(
+                "Registration refused: the printer still holds this client's "
+                "previous session"
+            )
+            self._still_registered = True
+        elif error == CC2_REG_TOO_MANY_CLIENTS:
+            self.logger.error(
+                "Too many clients connected to CC2 printer. "
+                "Close other connections and try again."
+            )
+        else:
+            self.logger.error("Registration failed: %s", error)
+        return False
 
     async def _heartbeat_loop(self) -> None:
         """Send periodic heartbeat messages to keep connection alive."""
