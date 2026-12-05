@@ -3,7 +3,7 @@
 import asyncio
 import time
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from custom_components.elegoo_printer.gcode.download import (
     DOWNLOAD_MAX_ATTEMPTS,
@@ -581,5 +581,103 @@ def test_a_job_reported_while_idle_keeps_the_last_prints_data() -> None:
         assert filament is not None
         assert filament.task_id == "task-1"
         assert downloader.calls == ["/local/part.gcode"]
+
+    asyncio.run(run())
+
+
+def _saved_mid_print(layer: int) -> dict[str, Any]:
+    """Return what a client saves once it saw the job print up to ``layer``."""
+    client = _make_client(_FakeDownloader(PROXY_PAYLOAD))  # type: ignore[arg-type]
+    _printing(client)
+    client.printer_data.status.print_info.current_layer = layer
+    client._maybe_fetch_gcode_filament("/local/part.gcode", "task-1")
+    state = client.gcode_job_state()
+    assert state is not None
+    return state
+
+
+def _history(task_status: int, layer: int) -> AsyncMock:
+    """Reply to a history detail request (cmd 321) for the job."""
+    return AsyncMock(
+        return_value=MagicMock(task_status=task_status, already_print_layer=layer)
+    )
+
+
+def test_a_read_job_comes_back_with_its_data_after_a_restart() -> None:
+    """The last print's data stays on the sensors, and is not read again."""
+
+    async def run() -> None:
+        before = _make_client(_FakeDownloader(PROXY_PAYLOAD))  # type: ignore[arg-type]
+        _ended(before)
+        await asyncio.gather(*before._background_tasks)
+
+        downloader = _FakeDownloader(PROXY_PAYLOAD)
+        after = _make_client(downloader)  # type: ignore[arg-type]
+        after.restore_gcode_job(before.gcode_job_state())
+        after.printer_data.status.current_status = ElegooMachineStatus.IDLE
+        after._maybe_fetch_gcode_filament(None, None)
+        await asyncio.gather(*after._background_tasks)
+
+        assert downloader.calls == []
+        filament = after.printer_data.gcode_filament_data
+        assert filament is not None
+        assert filament.per_slot_grams == [0.0, 0.0, 0.0, 1.4]
+        assert filament.task_id == "task-1"
+        assert filament.print_result == "complete"
+
+    asyncio.run(run())
+
+
+def test_a_print_stopped_while_away_is_read_up_to_the_history_layer() -> None:
+    """The CC1 history has the exact layer the print stopped at."""
+
+    async def run() -> None:
+        downloader = _FakeDownloader(PROXY_PAYLOAD)
+        after = _make_client(downloader)  # type: ignore[arg-type]
+        after.restore_gcode_job(_saved_mid_print(12))
+        after.printer_data.status.current_status = ElegooMachineStatus.IDLE
+        with patch.object(after, "get_printer_task_detail", _history(3, 40)):
+            after._maybe_fetch_gcode_filament(None, None)
+            await asyncio.gather(*after._background_tasks)
+
+        assert downloader.stop_layers == [40]
+        filament = after.printer_data.gcode_filament_data
+        assert filament is not None
+        assert filament.print_result == "stopped"
+
+    asyncio.run(run())
+
+
+def test_a_print_running_after_a_restart_is_followed_on() -> None:
+    """No history is asked: the end is seen as usual."""
+
+    async def run() -> None:
+        downloader = _FakeDownloader(PROXY_PAYLOAD)
+        after = _make_client(downloader)  # type: ignore[arg-type]
+        after.restore_gcode_job(_saved_mid_print(12))
+        history = _history(1, 0)
+        with patch.object(after, "get_printer_task_detail", history):
+            _ended(after, "/local/part.gcode")
+            await asyncio.gather(*after._background_tasks)
+
+        history.assert_not_awaited()
+        assert downloader.stop_layers == [None]
+
+    asyncio.run(run())
+
+
+def test_the_job_and_its_data_are_handed_on_to_be_saved() -> None:
+    """Once read, the data is saved with the job."""
+
+    async def run() -> None:
+        client = _make_client(_FakeDownloader(PROXY_PAYLOAD))  # type: ignore[arg-type]
+        saved: list[dict[str, Any]] = []
+        client.on_gcode_job_change = saved.append
+
+        _ended(client)
+        await asyncio.gather(*client._background_tasks)
+
+        assert saved[-1]["job"]["ended"]
+        assert saved[-1]["payload"] == PROXY_PAYLOAD
 
     asyncio.run(run())

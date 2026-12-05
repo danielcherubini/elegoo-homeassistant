@@ -153,3 +153,79 @@ def test_a_replayed_usage_is_kept_whatever_the_result() -> None:
     job.label(data)
 
     assert (data.print_result, data.usage) == ("stopped", USAGE_WHOLE_PRINT)
+
+
+def test_a_saved_job_comes_back_as_it_was() -> None:
+    job = PrintJob("task-1", "part.gcode")
+    job.note_status(ElegooPrintStatus.PRINTING, 5)
+    job.note_status(ElegooPrintStatus.STOPPED, 0, machine_idle=True)
+
+    restored = PrintJob.from_dict(job.to_dict())
+
+    assert restored == job
+    assert restored is not None
+    assert not restored.restored
+
+
+def test_a_job_saved_mid_print_is_marked_restored_until_seen_printing() -> None:
+    """Its end, if it came while Home Assistant was down, is not known yet."""
+    job = PrintJob("task-1", "part.gcode")
+    job.note_status(ElegooPrintStatus.PRINTING, 5)
+
+    restored = PrintJob.from_dict(job.to_dict())
+    assert restored is not None
+    assert restored.restored
+
+    restored.note_status(ElegooPrintStatus.PRINTING, 6)
+    assert not restored.restored
+    assert restored.last_layer == 6
+
+
+def test_a_job_restored_mid_print_stays_restored_when_found_idle() -> None:
+    job = PrintJob("task-1", "part.gcode")
+    job.note_status(ElegooPrintStatus.PRINTING, 5)
+    restored = PrintJob.from_dict(job.to_dict())
+    assert restored is not None
+
+    restored.note_status(None, 0, machine_idle=True)
+
+    assert restored.ended
+    assert restored.restored
+
+
+def test_a_broken_save_is_ignored() -> None:
+    assert PrintJob.from_dict({}) is None
+    assert (
+        PrintJob.from_dict({"task_id": "t", "filename": "f", "last_layer": "a"}) is None
+    )
+
+
+def test_an_unknown_saved_result_is_dropped_and_the_job_kept() -> None:
+    job = PrintJob.from_dict({"task_id": "t", "filename": "f", "result": "x"})
+
+    assert job is not None
+    assert job.result is None
+
+
+def test_the_history_says_how_a_print_ended_while_away() -> None:
+    job = PrintJob("task-1", "part.gcode")
+    job.note_status(ElegooPrintStatus.PRINTING, 5)
+    restored = PrintJob.from_dict(job.to_dict())
+    assert restored is not None
+    restored.note_status(None, 0, machine_idle=True)
+
+    restored.apply_history("stopped", 40)
+
+    assert not restored.restored
+    assert restored.result == "stopped"
+    assert restored.stopped_at_layer == 40
+
+
+def test_an_unknown_history_leaves_the_job_as_it_was() -> None:
+    job = PrintJob("task-1", "part.gcode")
+    job.note_status(ElegooPrintStatus.PRINTING, 5)
+
+    job.apply_history(None, 3)
+
+    assert job.result is None
+    assert job.last_layer == 5

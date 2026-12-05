@@ -8,7 +8,7 @@ serves back, parsed here.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
 from custom_components.elegoo_printer.const import (
@@ -74,6 +74,56 @@ class PrintJob:
     started: bool = False
     # The printer is idle again: the job is over and nothing above changes
     ended: bool = False
+    # Restored after a Home Assistant restart while it was printing: if it
+    # ended while Home Assistant was down, how it ended is looked up in the
+    # printer's print history before its file is read
+    restored: bool = field(default=False, compare=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the job as saved, to pick it up again after a restart."""
+        return {
+            "task_id": self.task_id,
+            "filename": self.filename,
+            "result": self.result,
+            "last_layer": self.last_layer,
+            "started": self.started,
+            "ended": self.ended,
+        }
+
+    @classmethod
+    def from_dict(cls, saved: Mapping[str, Any]) -> PrintJob | None:
+        """Pick up a saved job; None if the record is not one."""
+        try:
+            job = cls(
+                task_id=str(saved["task_id"]),
+                filename=str(saved["filename"]),
+                result=saved.get("result"),
+                last_layer=int(saved.get("last_layer") or 0),
+                started=bool(saved.get("started")),
+                ended=bool(saved.get("ended")),
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+        if job.result not in _PRINT_RESULTS.values():
+            job.result = None
+        job.restored = job.started and not job.ended
+        return job
+
+    def apply_history(self, result: str | None, layer: int | None = None) -> None:
+        """
+        Take how a print that ended unseen ended, from the print history.
+
+        Arguments:
+            result: "complete", "stopped" or "error"; None if the history
+                does not say, which leaves what was last seen.
+            layer: The layer the print reached, when the history has it.
+
+        """
+        self.restored = False
+        if result in _PRINT_RESULTS.values():
+            self.result = result
+        if layer and layer > self.last_layer:
+            self.last_layer = layer
 
     def note_status(
         self,
@@ -98,6 +148,9 @@ class PrintJob:
         if self.ended or (machine_idle and not self.started):
             return
         self.started = True
+        if not machine_idle:
+            # Seen printing since the restart: it is followed as usual.
+            self.restored = False
         if layer and layer > self.last_layer:
             self.last_layer = layer
         if status in _PRINT_RESULTS:

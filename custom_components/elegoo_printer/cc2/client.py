@@ -56,6 +56,7 @@ from .const import (
     CC2_CMD_GET_FILE_THUMBNAIL,
     CC2_CMD_GET_STATUS,
     CC2_CMD_PAUSE_PRINT,
+    CC2_CMD_PRINT_TASK_LIST,
     CC2_CMD_RESUME_PRINT,
     CC2_CMD_SET_FAN_SPEED,
     CC2_CMD_SET_LIGHT,
@@ -85,13 +86,14 @@ from .const import (
     CC2_STATUS_IDLE,
     CC2_STATUS_TOPIC,
     CC2_STATUS_TOPIC_PARTS,
+    CC2_TASK_STATUS_RESULTS,
     CC2_TOPIC_PREFIX,
     LOGGER,
 )
 from .models import CC2StatusMapper
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable, Mapping
 
     import aiohttp
 
@@ -703,6 +705,9 @@ class ElegooCC2Client:
         # The print job the per-slot filament data belongs to, and the
         # download of its G-code when the source is the printer itself
         self._gcode_job: PrintJob | None = None
+        # Told of every change to the job and its data, to save them across
+        # restarts; set by the API client
+        self.on_gcode_job_change: Callable[[dict[str, Any]], None] | None = None
         self._gcode_download_attempts: int = 0
         self._gcode_download_attempt_at: float = 0.0
         self._gcode_download_task: asyncio.Task | None = None
@@ -1671,14 +1676,18 @@ class ElegooCC2Client:
             # Update current job for begin_time/end_time sensors
             self._update_current_job()
             self._update_gcode_job_data(cc2_view)
+            self._report_gcode_job()
         except Exception:
             self.logger.exception("Failed to map CC2 status to PrinterStatus")
 
-    def _clear_stale_caches(self, filename: str, file_info: dict[str, Any]) -> None:
+    def _clear_stale_caches(
+        self, filename: str, file_info: dict[str, Any], *, keep_gcode_data: bool = False
+    ) -> None:
         """Drop proxy, MQTT file-detail, and thumbnail caches for a re-used filename."""
+        if not keep_gcode_data:
+            file_info.pop("proxy_filament", None)
+            file_info.pop("proxy_filament_status", None)
         for key in (
-            "proxy_filament",
-            "proxy_filament_status",
             "total_filament_used",
             "color_map",
             "print_time",
@@ -1708,7 +1717,14 @@ class ElegooCC2Client:
         # new print (task_id is unique per job).
         is_new_task = self.printer_data.print_history.get(task_id) is None
         if is_new_task:
-            self._clear_stale_caches(filename, file_info)
+            # Unless it is the job saved before a restart, whose data was
+            # read from this file and restored with it.
+            job = self._gcode_job
+            restored = job is not None and (job.task_id, job.filename) == (
+                task_id,
+                filename,
+            )
+            self._clear_stale_caches(filename, file_info, keep_gcode_data=restored)
 
         # Check enrichment data (TotalLayers, total_filament_used,
         # color_map, print_time)
@@ -1898,6 +1914,59 @@ class ElegooCC2Client:
             file_info.pop("proxy_filament", None)
             file_info.pop("proxy_filament_status", None)
 
+    def gcode_job_state(self) -> dict[str, Any] | None:
+        """
+        Return the job and its per-slot data, as saved across restarts.
+
+        Only for a printer download: the proxy is asked again on its own.
+        """
+        job = self._gcode_job
+        if job is None or not isinstance(self._gcode_source, PrinterGCodeDownloader):
+            return None
+        file_details = self._integration_data.get("_file_details", {})
+        payload = file_details.get(job.filename, {}).get("proxy_filament")
+        return {"job": job.to_dict(), "payload": payload}
+
+    def restore_gcode_job(self, state: Mapping[str, Any] | None) -> None:
+        """
+        Pick up the job saved before a restart, and its data if it was read.
+
+        A job that was still printing is followed on from where it was; one
+        that ended while Home Assistant was down is read once the printer is
+        seen idle, with how it ended taken from the print history.
+        """
+        if not state or not isinstance(self._gcode_source, PrinterGCodeDownloader):
+            return
+        job = PrintJob.from_dict(state.get("job") or {})
+        if job is None:
+            return
+        self._gcode_job = job
+        self._gcode_download_attempts = 0
+        if payload := state.get("payload"):
+            file_details = self._integration_data.setdefault("_file_details", {})
+            file_info = file_details.setdefault(job.filename, {})
+            file_info["proxy_filament"] = payload
+            file_info["proxy_filament_status"] = "success"
+
+    def _report_gcode_job(self) -> None:
+        """Hand the job and its data on to be saved."""
+        if self.on_gcode_job_change is None:
+            return
+        if (state := self.gcode_job_state()) is not None:
+            self.on_gcode_job_change(state)
+
+    async def _history_result(self, task_id: str) -> str | None:
+        """How a print ended, from the printer's task list; None if unknown."""
+        try:
+            reply = await self._send_command(CC2_CMD_PRINT_TASK_LIST, {})
+        except PRINT_TRANSPORT_ERRORS:
+            return None
+        result = (reply or {}).get("result") or {}
+        for task in result.get("history_task_list") or []:
+            if task.get("task_id") == task_id:
+                return CC2_TASK_STATUS_RESULTS.get(task.get("task_status"))
+        return None
+
     def _update_gcode_job_data(self, cc2_view: dict[str, Any]) -> None:
         """
         Keep the per-slot filament data on the job it belongs to.
@@ -1987,6 +2056,9 @@ class ElegooCC2Client:
         """
         if not self._gcode_source:
             return
+        if job.restored:
+            # It ended while Home Assistant was down: the history says how.
+            job.apply_history(await self._history_result(job.task_id))
         data = await self._gcode_source.fetch_filament_data(
             job.filename, stopped_at_layer=job.stopped_at_layer
         )

@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import time
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -471,3 +471,155 @@ class TestProxyRequests:
                 _push(client)
 
         assert request_proxy_filament.call_count == 3  # noqa: PLR2004
+
+
+def _history(*tasks: tuple[str, int]) -> AsyncMock:
+    """Reply to a task list request (1036) with each (task id, task status)."""
+    return AsyncMock(
+        return_value={
+            "id": 1,
+            "result": {
+                "history_task_list": [
+                    {"task_id": task_id, "task_status": status}
+                    for task_id, status in tasks
+                ]
+            },
+        }
+    )
+
+
+def _saved_mid_print(layer: int) -> dict[str, Any]:
+    """Return what a client saves once it saw the job print up to ``layer``."""
+    client = _client(_FakeDownloader(PAYLOAD))
+    for current in range(1, layer + 1):
+        _push(client, current_layer=current)
+    state = client.gcode_job_state()
+    assert state is not None
+    return state
+
+
+class TestJobKeptAcrossRestarts:
+    """The job and its data, saved and picked up again after a restart."""
+
+    def test_a_read_job_comes_back_with_its_data(self) -> None:
+        """The last print's data stays on the sensors after a restart."""
+
+        async def run() -> None:
+            before = _client(_FakeDownloader(PAYLOAD))
+            _finish(before)
+            await _settle(before)
+            state = before.gcode_job_state()
+
+            downloader = _FakeDownloader(PAYLOAD)
+            after = _client(downloader)
+            after.restore_gcode_job(state)
+            _idle(after)
+            await _settle(after)
+
+            assert downloader.calls == []
+            filament = after.printer_data.gcode_filament_data
+            assert filament is not None
+            assert filament.per_slot_grams == [0.0, 3.15, 0.0, 0.0]
+            assert filament.task_id == "task-1"
+            assert filament.print_result == "complete"
+
+        asyncio.run(run())
+
+    def test_the_data_survives_the_job_still_being_reported_while_idle(self) -> None:
+        """The CC2 can name the last job after a reboot; its data is kept."""
+
+        async def run() -> None:
+            before = _client(_FakeDownloader(PAYLOAD))
+            _finish(before)
+            await _settle(before)
+
+            downloader = _FakeDownloader(PAYLOAD)
+            after = _client(downloader)
+            after.restore_gcode_job(before.gcode_job_state())
+            _push(after, machine_status=CC2_STATUS_IDLE, sub_status=CC2_SUBSTATUS_NONE)
+            await _settle(after)
+
+            assert downloader.calls == []
+            assert after.printer_data.gcode_filament_data is not None
+
+        asyncio.run(run())
+
+    def test_a_print_stopped_while_away_is_read_from_the_history(self) -> None:
+        """It is read up to the last layer seen, as the history says it stopped."""
+
+        async def run() -> None:
+            downloader = _FakeDownloader(PAYLOAD)
+            after = _client(downloader)
+            after.restore_gcode_job(_saved_mid_print(12))
+            with patch.object(after, "_send_command", _history(("task-1", 2))):
+                _idle(after)
+                await _settle(after)
+
+            assert downloader.stop_layers == [12]
+            filament = after.printer_data.gcode_filament_data
+            assert filament is not None
+            assert filament.print_result == "stopped"
+
+        asyncio.run(run())
+
+    def test_a_print_completed_while_away_is_read_whole(self) -> None:
+        """No replay is asked for a print the history says completed."""
+
+        async def run() -> None:
+            downloader = _FakeDownloader(PAYLOAD)
+            after = _client(downloader)
+            after.restore_gcode_job(_saved_mid_print(12))
+            with patch.object(after, "_send_command", _history(("task-1", 1))):
+                _idle(after)
+                await _settle(after)
+
+            assert downloader.stop_layers == [None]
+            filament = after.printer_data.gcode_filament_data
+            assert filament is not None
+            assert filament.print_result == "complete"
+            assert filament.usage == "whole_print"
+
+        asyncio.run(run())
+
+    def test_a_print_still_running_is_followed_on(self) -> None:
+        """No history is asked: the end is seen as usual."""
+
+        async def run() -> None:
+            downloader = _FakeDownloader(PAYLOAD)
+            after = _client(downloader)
+            after.restore_gcode_job(_saved_mid_print(12))
+            history = _history()
+            with patch.object(after, "_send_command", history):
+                _push(after, current_layer=13)
+                _push(after, sub_status=CC2_SUBSTATUS_STOPPED, current_layer=0)
+                _idle(after)
+                await _settle(after)
+
+            history.assert_not_awaited()
+            assert downloader.stop_layers == [13]
+
+        asyncio.run(run())
+
+    def test_every_change_is_handed_on_to_be_saved(self) -> None:
+        """The job is saved from its start, and again with its data at the end."""
+
+        async def run() -> None:
+            client = _client(_FakeDownloader(PAYLOAD))
+            saved: list[dict[str, Any]] = []
+            client.on_gcode_job_change = saved.append
+
+            _finish(client)
+            await _settle(client)
+
+            assert saved[0]["job"]["started"]
+            assert saved[-1]["job"]["ended"]
+            assert saved[-1]["payload"] == PAYLOAD
+
+        asyncio.run(run())
+
+    def test_nothing_is_saved_for_the_proxy(self) -> None:
+        """The proxy is asked again after a restart: there is nothing to keep."""
+        client = _client(MagicMock())
+        client._note_gcode_job("task-1", FILENAME)
+
+        assert client.gcode_job_state() is None

@@ -42,6 +42,7 @@ from custom_components.elegoo_printer.sdcp.const import (
     LOGGER,
 )
 from custom_components.elegoo_printer.sdcp.exceptions import (
+    PRINT_TRANSPORT_ERRORS,
     ElegooPrinterConfigurationError,
     ElegooPrinterConnectionError,
     ElegooPrinterNotConnectedError,
@@ -61,7 +62,7 @@ from custom_components.elegoo_printer.sdcp.transport.discovery import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
+    from collections.abc import Callable, Coroutine, Mapping
 
     from custom_components.elegoo_printer.gcode import GCodeFilamentSource
     from custom_components.elegoo_printer.sdcp.models.enums import ElegooFan
@@ -76,6 +77,11 @@ if TYPE_CHECKING:
     )
 
 logging.getLogger("websocket").setLevel(logging.CRITICAL)
+
+# How a print in the history (cmd 321) ended, by its TaskStatus: measured 1
+# for a completed print and 3 for a stopped one; 2 is an error in the SDCP
+# spec.
+_TASK_STATUS_RESULTS = {1: "complete", 2: "error", 3: "stopped"}
 
 # Seconds to wait before asking the gcode source again for a print job that
 # returned no data: the proxy may not have the file (e.g. it was printed from
@@ -129,6 +135,11 @@ class ElegooPrinterClient(SdcpPrinterClient):
         self._gcode_filament_attempt_at: float = 0.0
         self._gcode_filament_attempts: int = 0
         self._gcode_filament_task: asyncio.Task | None = None
+        # The source's reply the job's data was built from, kept to be saved
+        self._gcode_payload: dict[str, Any] | None = None
+        # Told of every change to the job and its data, to save them across
+        # restarts; set by the API client
+        self.on_gcode_job_change: Callable[[dict[str, Any]], None] | None = None
 
     def _transport_open(self) -> bool:
         """Report whether the ws transport is open (part of is_connected)."""
@@ -547,6 +558,7 @@ class ElegooPrinterClient(SdcpPrinterClient):
             printer_status.print_info.filename,
             printer_status.print_info.task_id,
         )
+        self._report_gcode_job()
 
     def _maybe_fetch_gcode_filament(
         self, filename: str | None, task_id: str | None
@@ -640,7 +652,60 @@ class ElegooPrinterClient(SdcpPrinterClient):
         self._gcode_job = PrintJob(task_id, filename)
         self._gcode_job_done = False
         self._gcode_filament_attempts = 0
+        self._gcode_payload = None
         self.printer_data.gcode_filament_data = None
+
+    def gcode_job_state(self) -> dict[str, Any] | None:
+        """
+        Return the job and its per-slot data, as saved across restarts.
+
+        Only for a printer download: the proxy is asked again on its own.
+        """
+        job = self._gcode_job
+        if job is None or not isinstance(self._gcode_source, PrinterGCodeDownloader):
+            return None
+        return {"job": job.to_dict(), "payload": self._gcode_payload}
+
+    def restore_gcode_job(self, state: Mapping[str, Any] | None) -> None:
+        """
+        Pick up the job saved before a restart, and its data if it was read.
+
+        A job that was still printing is followed on from where it was; one
+        that ended while Home Assistant was down is read once the printer is
+        seen idle, with how it ended taken from the print history.
+        """
+        if not state or not isinstance(self._gcode_source, PrinterGCodeDownloader):
+            return
+        job = PrintJob.from_dict(state.get("job") or {})
+        if job is None:
+            return
+        self._gcode_job = job
+        self._gcode_job_done = False
+        self._gcode_filament_attempts = 0
+        payload = state.get("payload")
+        data = FileFilamentData.from_proxy_payload(payload) if payload else None
+        if data is not None:
+            job.label(data)
+            self._gcode_payload = payload
+            self.printer_data.gcode_filament_data = data
+            self._gcode_job_done = True
+
+    def _report_gcode_job(self) -> None:
+        """Hand the job and its data on to be saved."""
+        if self.on_gcode_job_change is None:
+            return
+        if (state := self.gcode_job_state()) is not None:
+            self.on_gcode_job_change(state)
+
+    async def _history_result(self, task_id: str) -> tuple[str | None, int | None]:
+        """How a print ended, and its last layer, from the printer's history."""
+        try:
+            task = await self.get_printer_task_detail([task_id])
+        except PRINT_TRANSPORT_ERRORS:
+            return None, None
+        if task is None:
+            return None, None
+        return _TASK_STATUS_RESULTS.get(task.task_status), task.already_print_layer
 
     async def _fetch_gcode_filament(self, job: PrintJob) -> None:
         """
@@ -652,6 +717,10 @@ class ElegooPrinterClient(SdcpPrinterClient):
         """
         if not self._gcode_source:
             return
+        if job.restored:
+            # It ended while Home Assistant was down: the history says how,
+            # and at which layer.
+            job.apply_history(*await self._history_result(job.task_id))
         payload = await self._gcode_source.fetch_filament_data(
             job.filename, stopped_at_layer=job.stopped_at_layer
         )
@@ -674,8 +743,10 @@ class ElegooPrinterClient(SdcpPrinterClient):
             self.logger.debug("Per-slot filament payload empty for %s", job.filename)
             return
         job.label(filament_data)
+        self._gcode_payload = payload
         self.printer_data.gcode_filament_data = filament_data
         self._gcode_job_done = True
+        self._report_gcode_job()
         self.logger.debug("Per-slot filament data cached for %s", job.filename)
 
     def _attributes_handler(self, data: dict[str, Any]) -> None:

@@ -36,6 +36,7 @@ from .const import (
 )
 from .gcode import printer_download_enabled
 from .gcode.download import CC2GCodeDownloader, SdcpGCodeDownloader
+from .gcode.store import PrintJobStore
 from .mqtt.client import ElegooMQTTClient
 from .mqtt.const import MQTT_BROKER_PORT, MQTT_PORT
 from .mqtt.server import ElegooMQTTBroker
@@ -444,6 +445,14 @@ class ElegooPrinterApiClient:
                 session=session,
                 gcode_source=gcode_source,
             )
+
+        if config_entry is not None and isinstance(
+            self.client, (ElegooCC2Client, ElegooPrinterClient)
+        ):
+            # The print job and its data, as they were before a restart
+            store = PrintJobStore.for_entry(hass, config_entry.entry_id)
+            self.client.restore_gcode_job(await store.async_load())
+            self.client.on_gcode_job_change = store.save
 
         # Test connectivity: for MQTT/CC2 test broker, for WebSocket test printer
         if isinstance(self.client, ElegooCC2Client):

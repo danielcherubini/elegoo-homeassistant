@@ -126,11 +126,18 @@ Spoolman for spool weight tracking. To turn it off, untick
 **Download G-code from the printer** in the printer's options
 (Settings → Devices & services → Elegoo → Configure).
 
+The print being followed and its data survive a Home Assistant restart:
+the sensors keep the last print's data, and a print that ends while Home
+Assistant is down is read once it is back, with how the print ended taken
+from the printer's print history. For a print that stopped early while
+Home Assistant was down, the Centauri Carbon's history gives the layer it
+stopped at; the Centauri Carbon 2's does not, so its estimate goes up to
+the last layer Home Assistant saw.
+
 Verified on stock firmware (Centauri Carbon 2 02.01.01.07 and
 02.01.01.13, Centauri Carbon V1.4.49). Not covered: a print started from
-a USB drive, and a print that ends while Home Assistant is down (the
-printer stops reporting the print the moment it ends). Their per-slot
-sensors stay empty.
+a USB drive, and a print that both starts and ends while Home Assistant
+is down. Their per-slot sensors stay empty.
 
 **Optional GCode capture proxy:** the
 [elegoo-printer-proxy](https://github.com/lantern-eight/elegoo-printer-proxy)
