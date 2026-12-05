@@ -229,3 +229,21 @@ def test_an_unknown_history_leaves_the_job_as_it_was() -> None:
 
     assert job.result is None
     assert job.last_layer == 5
+
+
+def test_an_end_without_an_end_status_is_unseen() -> None:
+    """Idle again straight from printing: the printer was out of reach."""
+    job = PrintJob("task-1", "part.gcode")
+    job.note_status(ElegooPrintStatus.PRINTING, 5)
+    job.note_status(None, 0, machine_idle=True)
+
+    assert job.end_unseen
+
+
+def test_a_seen_end_is_not_unseen() -> None:
+    job = PrintJob("task-1", "part.gcode")
+    job.note_status(ElegooPrintStatus.PRINTING, 5)
+    job.note_status(ElegooPrintStatus.COMPLETE, 5)
+    job.note_status(None, 0, machine_idle=True)
+
+    assert not job.end_unseen

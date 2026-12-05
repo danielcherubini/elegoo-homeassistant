@@ -160,6 +160,18 @@ class PrintJob:
         self.ended = machine_idle
 
     @property
+    def end_unseen(self) -> bool:
+        """
+        Whether the print ended without its end being seen.
+
+        It ended while Home Assistant was down (a job picked up after a
+        restart), or while the printer was out of reach: it went idle with no
+        completed or stopped status in between. Its result is then unknown
+        until the printer's print history says.
+        """
+        return self.restored or (self.ended and self.result is None)
+
+    @property
     def stopped_at_layer(self) -> int | None:
         """The last layer of a print that did not complete; None if it did."""
         return None if self.result == "complete" else self.last_layer

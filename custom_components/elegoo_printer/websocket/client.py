@@ -717,9 +717,9 @@ class ElegooPrinterClient(SdcpPrinterClient):
         """
         if not self._gcode_source:
             return
-        if job.restored:
-            # It ended while Home Assistant was down: the history says how,
-            # and at which layer.
+        if job.end_unseen:
+            # It ended while Home Assistant was down or the printer was out
+            # of reach: the history says how, and at which layer.
             job.apply_history(*await self._history_result(job.task_id))
         payload = await self._gcode_source.fetch_filament_data(
             job.filename, stopped_at_layer=job.stopped_at_layer

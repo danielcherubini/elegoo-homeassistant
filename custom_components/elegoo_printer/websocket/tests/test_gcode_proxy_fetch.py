@@ -681,3 +681,26 @@ def test_the_job_and_its_data_are_handed_on_to_be_saved() -> None:
         assert saved[-1]["payload"] == PROXY_PAYLOAD
 
     asyncio.run(run())
+
+
+def test_a_print_completed_while_out_of_reach_is_read_whole() -> None:
+    """No end status was seen, only idle again: the history says it completed."""
+
+    async def run() -> None:
+        downloader = _FakeDownloader(PROXY_PAYLOAD)
+        client = _make_client(downloader)  # type: ignore[arg-type]
+        _printing(client)
+        client.printer_data.status.print_info.status = ElegooPrintStatus.PRINTING
+        client.printer_data.status.print_info.current_layer = 12
+        client._maybe_fetch_gcode_filament("/local/part.gcode", "task-1")
+        client.printer_data.status.current_status = ElegooMachineStatus.IDLE
+        with patch.object(client, "get_printer_task_detail", _history(1, 80)):
+            client._maybe_fetch_gcode_filament(None, None)
+            await asyncio.gather(*client._background_tasks)
+
+        assert downloader.stop_layers == [None]
+        filament = client.printer_data.gcode_filament_data
+        assert filament is not None
+        assert filament.print_result == "complete"
+
+    asyncio.run(run())

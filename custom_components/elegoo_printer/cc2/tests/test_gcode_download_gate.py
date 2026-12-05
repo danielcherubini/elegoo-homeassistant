@@ -623,3 +623,44 @@ class TestJobKeptAcrossRestarts:
         client._note_gcode_job("task-1", FILENAME)
 
         assert client.gcode_job_state() is None
+
+
+class TestEndNotSeen:
+    """A print that ended while the printer was out of reach."""
+
+    def test_a_print_completed_while_out_of_reach_is_read_whole(self) -> None:
+        """
+        No end status was seen, only idle again: the history says it completed.
+
+        Without the history it would be replayed up to the last layer seen
+        before the printer dropped off, and undercount.
+        """
+
+        async def run() -> None:
+            downloader = _FakeDownloader(PAYLOAD)
+            client = _client(downloader)
+            _push(client, current_layer=12)
+            with patch.object(client, "_send_command", _history(("task-1", 1))):
+                _idle(client)
+                await _settle(client)
+
+            assert downloader.stop_layers == [None]
+            filament = client.printer_data.gcode_filament_data
+            assert filament is not None
+            assert filament.usage == "whole_print"
+
+        asyncio.run(run())
+
+    def test_a_seen_end_needs_no_history(self) -> None:
+        """A print whose end status was seen asks no history."""
+
+        async def run() -> None:
+            client = _client(_FakeDownloader(PAYLOAD))
+            history = _history()
+            with patch.object(client, "_send_command", history):
+                _finish(client)
+                await _settle(client)
+
+            history.assert_not_awaited()
+
+        asyncio.run(run())
