@@ -596,11 +596,24 @@ def _saved_mid_print(layer: int) -> dict[str, Any]:
     return state
 
 
-def _history(task_status: int, layer: int) -> AsyncMock:
-    """Reply to a history detail request (cmd 321) for the job."""
-    return AsyncMock(
-        return_value=MagicMock(task_status=task_status, already_print_layer=layer)
-    )
+def _history(client: ElegooPrinterClient, task_status: int, layer: int) -> AsyncMock:
+    """Answer a history detail request (cmd 321) as the printer does."""
+
+    async def reply(_cmd: int, data: dict[str, Any] | None = None) -> None:
+        task_id = (data or {})["Id"][0]
+        client._print_history_detail_handler(
+            {
+                "HistoryDetailList": [
+                    {
+                        "TaskId": task_id,
+                        "TaskStatus": task_status,
+                        "AlreadyPrintLayer": layer,
+                    }
+                ]
+            }  # type: ignore[typeddict-item]
+        )
+
+    return AsyncMock(side_effect=reply)
 
 
 def test_a_read_job_comes_back_with_its_data_after_a_restart() -> None:
@@ -636,7 +649,7 @@ def test_a_print_stopped_while_away_is_read_up_to_the_history_layer() -> None:
         after = _make_client(downloader)  # type: ignore[arg-type]
         after.restore_gcode_job(_saved_mid_print(12))
         after.printer_data.status.current_status = ElegooMachineStatus.IDLE
-        with patch.object(after, "get_printer_task_detail", _history(3, 40)):
+        with patch.object(after, "_send_printer_cmd", _history(after, 3, 40)):
             after._maybe_fetch_gcode_filament(None, None)
             await asyncio.gather(*after._background_tasks)
 
@@ -655,8 +668,8 @@ def test_a_print_running_after_a_restart_is_followed_on() -> None:
         downloader = _FakeDownloader(PROXY_PAYLOAD)
         after = _make_client(downloader)  # type: ignore[arg-type]
         after.restore_gcode_job(_saved_mid_print(12))
-        history = _history(1, 0)
-        with patch.object(after, "get_printer_task_detail", history):
+        history = _history(after, 1, 0)
+        with patch.object(after, "_send_printer_cmd", history):
             _ended(after, "/local/part.gcode")
             await asyncio.gather(*after._background_tasks)
 
@@ -694,7 +707,42 @@ def test_a_print_completed_while_out_of_reach_is_read_whole() -> None:
         client.printer_data.status.print_info.current_layer = 12
         client._maybe_fetch_gcode_filament("/local/part.gcode", "task-1")
         client.printer_data.status.current_status = ElegooMachineStatus.IDLE
-        with patch.object(client, "get_printer_task_detail", _history(1, 80)):
+        with patch.object(client, "_send_printer_cmd", _history(client, 1, 80)):
+            client._maybe_fetch_gcode_filament(None, None)
+            await asyncio.gather(*client._background_tasks)
+
+        assert downloader.stop_layers == [None]
+        filament = client.printer_data.gcode_filament_data
+        assert filament is not None
+        assert filament.print_result == "complete"
+
+    asyncio.run(run())
+
+
+def test_the_history_is_asked_again_not_read_from_the_mid_print_cache() -> None:
+    """
+    The detail cached for the thumbnail while printing has no result yet.
+
+    Read from it, a print that completed while out of reach would stay
+    unknown and be replayed only up to the last layer seen.
+    """
+
+    async def run() -> None:
+        downloader = _FakeDownloader(PROXY_PAYLOAD)
+        client = _make_client(downloader)  # type: ignore[arg-type]
+        _printing(client)
+        client.printer_data.status.print_info.status = ElegooPrintStatus.PRINTING
+        client.printer_data.status.print_info.current_layer = 12
+        client._maybe_fetch_gcode_filament("/local/part.gcode", "task-1")
+        client._print_history_detail_handler(
+            {
+                "HistoryDetailList": [
+                    {"TaskId": "task-1", "TaskStatus": 0, "AlreadyPrintLayer": 12}
+                ]
+            }  # type: ignore[typeddict-item]
+        )
+        client.printer_data.status.current_status = ElegooMachineStatus.IDLE
+        with patch.object(client, "_send_printer_cmd", _history(client, 1, 80)):
             client._maybe_fetch_gcode_filament(None, None)
             await asyncio.gather(*client._background_tasks)
 

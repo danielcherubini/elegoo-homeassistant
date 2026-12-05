@@ -698,11 +698,20 @@ class ElegooPrinterClient(SdcpPrinterClient):
             self.on_gcode_job_change(state)
 
     async def _history_result(self, task_id: str) -> tuple[str | None, int | None]:
-        """How a print ended, and its last layer, from the printer's history."""
+        """
+        How a print ended, and its last layer, from the printer's history.
+
+        Always asked of the printer: the detail cached for the thumbnail was
+        fetched while the print ran, before it had a result.
+        """
+        self.printer_data.print_history.pop(task_id, None)
         try:
-            task = await self.get_printer_task_detail([task_id])
+            await self._send_printer_cmd(
+                CMD_RETRIEVE_TASK_DETAILS, data={"Id": [task_id]}
+            )
         except PRINT_TRANSPORT_ERRORS:
             return None, None
+        task = self.printer_data.print_history.get(task_id)
         if task is None:
             return None, None
         return _TASK_STATUS_RESULTS.get(task.task_status), task.already_print_layer
