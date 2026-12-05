@@ -200,7 +200,13 @@ class TestGcodeFilamentGating:
 
 
 class TestGcodeProxyFilamentGating:
-    """Test proxy filament sensors are gated on CONF_GCODE_PROXY_URL."""
+    """
+    Per-slot filament sensors exist when the integration has a source for them.
+
+    The source is the gcode proxy when its URL is set, otherwise the printer's
+    own G-code (CC2 and V3/WebSocket FDM printers) unless the download option
+    is off. The option defaults to on, so it counts as on when missing.
+    """
 
     def test_proxy_sensors_present_when_configured(self) -> None:
         """CC2 FDM with proxy URL includes proxy sensors."""
@@ -212,12 +218,57 @@ class TestGcodeProxyFilamentGating:
         )
         assert GCODE_PROXY_FILAMENT_KEYS.issubset(keys)
 
-    def test_proxy_sensors_absent_without_config(self) -> None:
-        """CC2 FDM without proxy URL excludes proxy sensors."""
+    @pytest.mark.parametrize("protocol", [ProtocolVersion.CC2, ProtocolVersion.V3])
+    def test_present_without_proxy_when_the_option_is_missing(
+        self, protocol: ProtocolVersion
+    ) -> None:
+        """An entry without the option reads G-code from the printer (on by default)."""
+        keys = _registered_keys(PrinterType.FDM, protocol, open_centauri=False)
+        assert GCODE_PROXY_FILAMENT_KEYS.issubset(keys)
+
+    @pytest.mark.parametrize("protocol", [ProtocolVersion.CC2, ProtocolVersion.V3])
+    def test_present_without_proxy_when_the_option_is_on(
+        self, protocol: ProtocolVersion
+    ) -> None:
+        """The option ticked, no proxy URL: the printer download fills them."""
+        keys = _registered_keys(
+            PrinterType.FDM,
+            protocol,
+            open_centauri=False,
+            config_data={"gcode_printer_download": True},
+        )
+        assert GCODE_PROXY_FILAMENT_KEYS.issubset(keys)
+
+    @pytest.mark.parametrize("protocol", [ProtocolVersion.CC2, ProtocolVersion.V3])
+    def test_absent_without_proxy_when_the_option_is_off(
+        self, protocol: ProtocolVersion
+    ) -> None:
+        """The option unticked, no proxy URL: no source, no sensors."""
+        keys = _registered_keys(
+            PrinterType.FDM,
+            protocol,
+            open_centauri=False,
+            config_data={"gcode_printer_download": False},
+        )
+        assert not GCODE_PROXY_FILAMENT_KEYS.issubset(keys)
+
+    def test_present_with_proxy_when_the_option_is_off(self) -> None:
+        """The proxy is a source of its own; the download option does not apply."""
         keys = _registered_keys(
             PrinterType.FDM,
             ProtocolVersion.CC2,
             open_centauri=False,
+            config_data={
+                "gcode_proxy_url": "http://192.168.1.100",
+                "gcode_printer_download": False,
+            },
+        )
+        assert GCODE_PROXY_FILAMENT_KEYS.issubset(keys)
+
+    def test_absent_for_v1_mqtt_fdm_without_proxy(self) -> None:
+        """SDCP-over-MQTT printers have no download, so no source."""
+        keys = _registered_keys(
+            PrinterType.FDM, ProtocolVersion.V1, open_centauri=False
         )
         assert not GCODE_PROXY_FILAMENT_KEYS.issubset(keys)
 
@@ -242,12 +293,12 @@ class TestGcodeProxyFilamentGating:
         assert not GCODE_PROXY_FILAMENT_KEYS.issubset(keys)
 
     def test_proxy_sensors_absent_for_empty_url(self) -> None:
-        """CC2 FDM with empty proxy URL excludes proxy sensors."""
+        """An empty proxy URL is no proxy: with the download off, no sensors."""
         keys = _registered_keys(
             PrinterType.FDM,
             ProtocolVersion.CC2,
             open_centauri=False,
-            config_data={"gcode_proxy_url": ""},
+            config_data={"gcode_proxy_url": "", "gcode_printer_download": False},
         )
         assert not GCODE_PROXY_FILAMENT_KEYS.issubset(keys)
 

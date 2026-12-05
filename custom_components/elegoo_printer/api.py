@@ -20,6 +20,7 @@ from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 
 from .cc2.client import ElegooCC2Client
+from .cc2.const import CC2_MQTT_DEFAULT_PASSWORD
 from .cc2.gcode_proxy import GCodeProxyClient
 from .const import (
     CONF_ALLOW_PRINTER_OFFLINE,
@@ -33,6 +34,8 @@ from .const import (
     TCP_PROBE_TIMEOUT,
     WEBSOCKET_PORT,
 )
+from .gcode import printer_download_enabled
+from .gcode.download import CC2GCodeDownloader, SdcpGCodeDownloader
 from .mqtt.client import ElegooMQTTClient
 from .mqtt.const import MQTT_BROKER_PORT, MQTT_PORT
 from .mqtt.server import ElegooMQTTBroker
@@ -53,11 +56,13 @@ if TYPE_CHECKING:
     from types import MappingProxyType
 
     import aiohttp
+    import httpx
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
     from custom_components.elegoo_printer.sdcp.models.file_info import PrinterFile
 
+    from .gcode import GCodeFilamentSource
     from .sdcp.models.enums import ElegooFan
     from .sdcp.models.print_history_detail import (
         PrintHistoryDetail,
@@ -73,22 +78,46 @@ def _sanitize_url_for_log(url: str) -> str:
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
-def _create_gcode_proxy(
+def _create_gcode_source(
     config: MappingProxyType[str, Any],
     session: aiohttp.ClientSession,
-    printer_name: str,
+    http_client: httpx.AsyncClient,
+    printer: Printer,
     logger: Logger,
-) -> GCodeProxyClient | None:
-    """Create a GCode proxy client if configured, otherwise return None."""
+) -> GCodeFilamentSource | None:
+    """
+    Pick where this printer's per-slot filament data comes from.
+
+    A GCode proxy URL, when set, is the only source: there is no fallback to
+    the printer. Otherwise the G-code is read back from the printer, unless
+    that option is off.
+    """
     gcode_proxy_url = config.get(CONF_GCODE_PROXY_URL)
-    if not gcode_proxy_url:
+    if gcode_proxy_url:
+        logger.info(
+            "GCode proxy configured at %s for printer %s",
+            _sanitize_url_for_log(gcode_proxy_url),
+            printer.name,
+        )
+        return GCodeProxyClient(gcode_proxy_url, session)
+    if not printer_download_enabled(printer, config):
         return None
+    if printer.transport_type == TransportType.CC2_MQTT:
+        # Straight to the printer, even with a forward proxy set: the proxy
+        # relays HTTP with aiohttp, which rejects the CC2's /download reply.
+        # Same token as uploads: the access code, or the default when unset.
+        source: GCodeFilamentSource = CC2GCodeDownloader(
+            printer.ip_address or "",
+            config.get(CONF_CC2_ACCESS_CODE) or CC2_MQTT_DEFAULT_PASSWORD,
+            http_client,
+        )
+    else:
+        source = SdcpGCodeDownloader(printer.ip_address or "", http_client)
     logger.info(
-        "GCode proxy configured at %s for printer %s",
-        _sanitize_url_for_log(gcode_proxy_url),
-        printer_name,
+        "Per-slot filament data for printer %s is read from its G-code on the printer",
+        printer.name,
     )
-    return GCodeProxyClient(gcode_proxy_url, session)
+    return source
 
 
 class ElegooPrinterApiClient:
@@ -333,14 +362,16 @@ class ElegooPrinterApiClient:
 
             # CC2 printers run their own MQTT broker - no embedded broker needed
             access_code = config.get(CONF_CC2_ACCESS_CODE)
-            gcode_proxy = _create_gcode_proxy(config, session, printer.name, logger)
+            gcode_source = _create_gcode_source(
+                config, session, self._hass_client, printer, logger
+            )
             self.client = ElegooCC2Client(
                 printer_ip=printer.connection_host or "",
                 serial_number=printer.id or "",
                 access_code=access_code,
                 logger=logger,
                 printer=printer,
-                gcode_proxy=gcode_proxy,
+                gcode_source=gcode_source,
             )
             # No proxy or embedded broker for CC2
             self._proxy_server_enabled = False
@@ -403,13 +434,15 @@ class ElegooPrinterApiClient:
             self._mqtt_port = mqtt_port
         else:
             logger.info("Using WebSocket/SDCP protocol for printer %s", printer.name)
-            gcode_proxy = _create_gcode_proxy(config, session, printer.name, logger)
+            gcode_source = _create_gcode_source(
+                config, session, self._hass_client, printer, logger
+            )
             self.client = ElegooPrinterClient(
                 printer.ip_address,
                 config=config,
                 logger=logger,
                 session=session,
-                gcode_proxy=gcode_proxy,
+                gcode_source=gcode_source,
             )
 
         # Test connectivity: for MQTT/CC2 test broker, for WebSocket test printer

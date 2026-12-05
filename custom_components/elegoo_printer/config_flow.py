@@ -29,6 +29,7 @@ from .const import (
     CONF_CAMERA_ENABLED,
     CONF_CC2_ACCESS_CODE,
     CONF_EXTERNAL_IP,
+    CONF_GCODE_PRINTER_DOWNLOAD,
     CONF_GCODE_PROXY_URL,
     CONF_HAS_CANVAS,
     CONF_MQTT_EXTERNAL_HOST,
@@ -37,10 +38,12 @@ from .const import (
     CONF_PROXY_HOST,
     CONF_SERIAL,
     CONFIG_VERSION_5,
+    DEFAULT_GCODE_PRINTER_DOWNLOAD,
     DOMAIN,
     LOGGER,
     WEBSOCKET_PORT,
 )
+from .gcode import printer_download_supported
 from .sdcp.exceptions import (
     ElegooConfigFlowConnectionError,
     ElegooConfigFlowGeneralError,
@@ -2098,6 +2101,10 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
                 printer_data[CONF_GCODE_PROXY_URL] = proxy_url
             else:
                 printer_data.pop(CONF_GCODE_PROXY_URL, None)
+            if CONF_GCODE_PRINTER_DOWNLOAD in user_input:
+                printer_data[CONF_GCODE_PRINTER_DOWNLOAD] = bool(
+                    user_input[CONF_GCODE_PRINTER_DOWNLOAD]
+                )
 
             # Persist proxy_host unconditionally, *including* the empty string.
             # The options flow merges data-first ({**entry.data, **entry.options}),
@@ -2136,6 +2143,9 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             vol.Optional(CONF_GCODE_PROXY_URL, default=""): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
             ),
+            vol.Required(
+                CONF_GCODE_PRINTER_DOWNLOAD, default=DEFAULT_GCODE_PRINTER_DOWNLOAD
+            ): selector.BooleanSelector(selector.BooleanSelectorConfig()),
             vol.Optional(CONF_PROXY_HOST, default=""): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
             ),
@@ -2253,10 +2263,15 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             return {"printer_model": printer.model or printer.name or "Printer"}
 
         def _websocket_options_schema_for(printer: Printer) -> dict:
-            # Resin printers have no Canvas unit and nothing for the gcode proxy
-            # to capture, so those fields are FDM-only.
+            # Resin printers have no Canvas unit and no filament usage for the
+            # gcode proxy, so those fields are FDM-only. The printer download is
+            # offered only where it works: a confirmed FDM printer on a protocol
+            # with a file download.
             is_fdm = printer.printer_type != PrinterType.RESIN
-            return self._websocket_options_schema(is_fdm=is_fdm)
+            return self._websocket_options_schema(
+                is_fdm=is_fdm,
+                printer_download=printer_download_supported(printer),
+            )
 
         async def _process_websocket_options_input(
             user_input: dict[str, Any],
@@ -2330,6 +2345,10 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
                     printer_data[CONF_GCODE_PROXY_URL] = proxy_url
                 else:
                     printer_data.pop(CONF_GCODE_PROXY_URL, None)
+                if CONF_GCODE_PRINTER_DOWNLOAD in user_input:
+                    printer_data[CONF_GCODE_PRINTER_DOWNLOAD] = bool(
+                        user_input[CONF_GCODE_PRINTER_DOWNLOAD]
+                    )
                 printer_data[CONF_ALLOW_PRINTER_OFFLINE] = allow_offline
                 return self.async_create_entry(
                     title=tested_printer.name,
@@ -2398,6 +2417,10 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             printer_data[CONF_GCODE_PROXY_URL] = proxy_url
         else:
             printer_data.pop(CONF_GCODE_PROXY_URL, None)
+        if CONF_GCODE_PRINTER_DOWNLOAD in user_input:
+            printer_data[CONF_GCODE_PRINTER_DOWNLOAD] = bool(
+                user_input[CONF_GCODE_PRINTER_DOWNLOAD]
+            )
         printer_data[CONF_ALLOW_PRINTER_OFFLINE] = bool(
             user_input.get(CONF_ALLOW_PRINTER_OFFLINE, False)
         )
@@ -2407,8 +2430,13 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
         )
 
     @staticmethod
-    def _websocket_options_schema(*, is_fdm: bool) -> dict:
-        """Build the WebSocket/SDCP options schema; Canvas fields are FDM-only."""
+    def _websocket_options_schema(*, is_fdm: bool, printer_download: bool) -> dict:
+        """
+        Build the WebSocket/SDCP options schema.
+
+        Canvas and gcode proxy fields are FDM-only; the printer download option
+        is shown only when ``printer_download`` says this printer supports it.
+        """
         schema: dict = {
             # Both keep ``required: True`` in the rendered form; the defaults only
             # mean a partial (non-UI) validation pass has something to fall back to.
@@ -2428,6 +2456,13 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
                     selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
                 )
             )
+        if printer_download:
+            schema[
+                vol.Required(
+                    CONF_GCODE_PRINTER_DOWNLOAD,
+                    default=DEFAULT_GCODE_PRINTER_DOWNLOAD,
+                )
+            ] = selector.BooleanSelector(selector.BooleanSelectorConfig())
         schema[vol.Optional(CONF_EXTERNAL_IP)] = selector.TextSelector(
             selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
         )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import socket
@@ -18,6 +19,12 @@ from custom_components.elegoo_printer.const import (
     DEFAULT_BROADCAST_ADDRESS,
     DEFAULT_FALLBACK_IP,
     WEBSOCKET_PORT,
+)
+from custom_components.elegoo_printer.gcode import PrintJob
+from custom_components.elegoo_printer.gcode.download import (
+    DOWNLOAD_MAX_ATTEMPTS,
+    DOWNLOAD_RETRY_SECONDS,
+    PrinterGCodeDownloader,
 )
 from custom_components.elegoo_printer.sdcp.const import (
     CMD_CONTINUE_PRINT,
@@ -40,6 +47,7 @@ from custom_components.elegoo_printer.sdcp.exceptions import (
     ElegooPrinterNotConnectedError,
 )
 from custom_components.elegoo_printer.sdcp.models.ams import AMSStatus
+from custom_components.elegoo_printer.sdcp.models.enums import ElegooMachineStatus
 from custom_components.elegoo_printer.sdcp.models.printer import (
     FileFilamentData,
     Printer,
@@ -55,7 +63,7 @@ from custom_components.elegoo_printer.sdcp.transport.discovery import (
 if TYPE_CHECKING:
     from collections.abc import Coroutine
 
-    from custom_components.elegoo_printer.cc2.gcode_proxy import GCodeProxyClient
+    from custom_components.elegoo_printer.gcode import GCodeFilamentSource
     from custom_components.elegoo_printer.sdcp.models.enums import ElegooFan
     from custom_components.elegoo_printer.sdcp.models.print_history_detail import (
         PrintHistoryDetail,
@@ -69,9 +77,10 @@ if TYPE_CHECKING:
 
 logging.getLogger("websocket").setLevel(logging.CRITICAL)
 
-# Seconds to wait before re-querying the gcode proxy for a filename that
-# previously returned no data (e.g. the file was printed from local storage
-# and never passed through the proxy).
+# Seconds to wait before asking the gcode source again for a print job that
+# returned no data: the proxy may not have the file (e.g. it was printed from
+# local storage and never passed through the proxy), or the printer download
+# failed. A printer download also stops after DOWNLOAD_MAX_ATTEMPTS per job.
 GCODE_PROXY_RETRY_SECONDS = 60
 
 
@@ -89,7 +98,7 @@ class ElegooPrinterClient(SdcpPrinterClient):
         session: aiohttp.ClientSession,
         logger: Any = LOGGER,
         config: MappingProxyType[str, Any] = MappingProxyType({}),
-        gcode_proxy: GCodeProxyClient | None = None,
+        gcode_source: GCodeFilamentSource | None = None,
     ) -> None:
         """
         Initialize an ElegooPrinterClient for communicating with an Elegoo 3D printer.
@@ -99,7 +108,8 @@ class ElegooPrinterClient(SdcpPrinterClient):
             session: The aiohttp client session.
             logger: The logger to use.
             config: A dictionary containing the config for the printer.
-            gcode_proxy: Optional proxy client for per-slot filament data.
+            gcode_source: Optional source of per-slot filament data: the gcode
+                proxy client or the printer's G-code downloader.
 
         """
         if ip_address is None:
@@ -109,12 +119,16 @@ class ElegooPrinterClient(SdcpPrinterClient):
         self.printer_websocket: ClientWebSocketResponse | None = None
         self.config = config
         super().__init__(
-            logger, Printer.from_dict(dict(config)), gcode_proxy=gcode_proxy
+            logger, Printer.from_dict(dict(config)), gcode_source=gcode_source
         )
         self._session: aiohttp.ClientSession = session
-        self._gcode_filament_fetched: tuple[str, str] | None = None
-        self._gcode_filament_attempt_for: tuple[str, str] | None = None
+        # The print job the per-slot filament data belongs to, and whether its
+        # data has been fetched (or the file holds none)
+        self._gcode_job: PrintJob | None = None
+        self._gcode_job_done: bool = False
         self._gcode_filament_attempt_at: float = 0.0
+        self._gcode_filament_attempts: int = 0
+        self._gcode_filament_task: asyncio.Task | None = None
 
     def _transport_open(self) -> bool:
         """Report whether the ws transport is open (part of is_connected)."""
@@ -134,7 +148,13 @@ class ElegooPrinterClient(SdcpPrinterClient):
             raise ElegooPrinterConnectionError from e
 
     async def _on_disconnect(self) -> None:
-        """Close the websocket connection."""
+        """Stop a filament fetch in progress and close the websocket connection."""
+        # A reload starts a new client that fetches the same file again.
+        fetch_task, self._gcode_filament_task = self._gcode_filament_task, None
+        if fetch_task is not None and not fetch_task.done():
+            fetch_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await fetch_task
         if self.printer_websocket and not self.printer_websocket.closed:
             await self.printer_websocket.close()
 
@@ -532,55 +552,131 @@ class ElegooPrinterClient(SdcpPrinterClient):
         self, filename: str | None, task_id: str | None
     ) -> None:
         """
-        Schedule a gcode proxy fetch when a new print job appears.
+        Fetch per-slot filament data for the print job, at the right moment.
 
-        Keyed on (task_id, filename): task_id is unique per job, so
-        re-printing the same filename (e.g. another plate of the same
-        project re-sliced and re-uploaded) refetches fresh data. A job the
-        proxy has no data for is retried at most every
-        GCODE_PROXY_RETRY_SECONDS.
+        Keyed on the job (task_id, filename): task_id is unique per job, so
+        re-printing the same filename refetches fresh data. The proxy is asked
+        while the job runs, at most every GCODE_PROXY_RETRY_SECONDS until it
+        has data. The printer serves its files only while it is idle ("device
+        busy" mid-print), so a printer download waits for the job to end
+        (idle again after it was seen printing) and gets DOWNLOAD_MAX_ATTEMPTS
+        tries, DOWNLOAD_RETRY_SECONDS apart. The printer stops reporting the
+        job then, so the job seen while printing is the one read. Either way one
+        fetch runs at a time, and the data keeps the job's task id and how it
+        ended until the next print starts.
         """
-        if not self._gcode_proxy or not filename or not task_id:
+        if not self._gcode_source:
             return
-        job_key = (task_id, filename)
-        if job_key == self._gcode_filament_fetched:
+        machine_idle = (
+            self.printer_data.status.current_status == ElegooMachineStatus.IDLE
+        )
+        # For a printer download, a job named while the machine is idle has
+        # not started (or is a report left over from a reboot): the last
+        # print's data stays until one runs. The proxy is asked regardless.
+        downloading = isinstance(self._gcode_source, PrinterGCodeDownloader)
+        if filename and task_id and not (downloading and machine_idle):
+            self._note_gcode_job(task_id, filename)
+        job = self._gcode_job
+        if job is None:
             return
-        now = time.monotonic()
-        if (
-            job_key == self._gcode_filament_attempt_for
-            and now - self._gcode_filament_attempt_at < GCODE_PROXY_RETRY_SECONDS
-        ):
+        print_info = self.printer_data.status.print_info
+        job.note_status(
+            print_info.status,
+            print_info.current_layer,
+            machine_idle=machine_idle,
+        )
+        data = self.printer_data.gcode_filament_data
+        if data is not None:
+            job.label(data)
+        if not self._gcode_fetch_due(job_reported=bool(filename and task_id)):
             return
-        if self._gcode_filament_fetched is not None:
-            # New print job — drop the previous job's filament data
-            self.printer_data.gcode_filament_data = None
-            self._gcode_filament_fetched = None
-        self._gcode_filament_attempt_for = job_key
-        self._gcode_filament_attempt_at = now
-        task = asyncio.create_task(self._fetch_gcode_filament(filename, job_key))
+        self._gcode_filament_attempt_at = time.monotonic()
+        self._gcode_filament_attempts += 1
+        task = asyncio.create_task(self._fetch_gcode_filament(job))
+        self._gcode_filament_task = task
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
 
-    async def _fetch_gcode_filament(
-        self, filename: str, job_key: tuple[str, str]
-    ) -> None:
-        """Fetch per-slot filament data for a print job from the gcode proxy."""
-        if not self._gcode_proxy:
+    def _gcode_fetch_due(self, *, job_reported: bool) -> bool:
+        """
+        Whether to start a fetch for the remembered job now.
+
+        Arguments:
+            job_reported: Whether the printer still reports the job, i.e. it
+                has not ended yet.
+
+        """
+        if self._gcode_job_done:
+            return False
+        is_download = isinstance(self._gcode_source, PrinterGCodeDownloader)
+        if is_download:
+            if self._gcode_job is None or not self._gcode_job.ended:
+                return False
+            if self._gcode_filament_attempts >= DOWNLOAD_MAX_ATTEMPTS:
+                return False
+        elif not job_reported:
+            return False
+        if self._gcode_filament_task is not None:
+            if not self._gcode_filament_task.done():
+                return False
+            self._gcode_filament_task = None
+        retry_seconds = (
+            DOWNLOAD_RETRY_SECONDS if is_download else GCODE_PROXY_RETRY_SECONDS
+        )
+        return not (
+            self._gcode_filament_attempts
+            and time.monotonic() - self._gcode_filament_attempt_at < retry_seconds
+        )
+
+    def _note_gcode_job(self, task_id: str, filename: str) -> None:
+        """Remember the print job the printer reports; a new job replaces it."""
+        job = self._gcode_job
+        if job is not None and (job.task_id, job.filename) == (task_id, filename):
             return
-        # SDCP status may report a storage path (e.g. /local/file.gcode);
-        # the proxy archives by the bare upload filename.
-        query_name = filename.rsplit("/", 1)[-1]
-        payload = await self._gcode_proxy.fetch_filament_data(query_name)
+        # The fetch belongs to the previous job; its result is not wanted.
+        if self._gcode_filament_task is not None:
+            self._gcode_filament_task.cancel()
+            self._gcode_filament_task = None
+        self._gcode_job = PrintJob(task_id, filename)
+        self._gcode_job_done = False
+        self._gcode_filament_attempts = 0
+        self.printer_data.gcode_filament_data = None
+
+    async def _fetch_gcode_filament(self, job: PrintJob) -> None:
+        """
+        Fetch per-slot filament data for a print job from the gcode source.
+
+        The filename goes to the source as SDCP status reports it (e.g.
+        ``/local/file.gcode``): the printer download needs the storage path,
+        and the proxy client reduces it to the bare upload name itself.
+        """
+        if not self._gcode_source:
+            return
+        payload = await self._gcode_source.fetch_filament_data(
+            job.filename, stopped_at_layer=job.stopped_at_layer
+        )
+        if job is not self._gcode_job:
+            # A newer print job started while this one was being fetched.
+            self.logger.debug(
+                "Dropped filament data for superseded job %s", job.filename
+            )
+            return
+        if payload == {}:
+            # The file was read and has no per-slot usage lines: fetching it
+            # again would find the same, so this job counts as done.
+            self._gcode_job_done = True
+            return
         if not payload:
-            self.logger.debug("No gcode proxy data for %s (will retry)", filename)
+            self.logger.debug("No per-slot filament data for %s yet", job.filename)
             return
         filament_data = FileFilamentData.from_proxy_payload(payload)
         if filament_data is None:
-            self.logger.debug("Gcode proxy payload empty for %s", filename)
+            self.logger.debug("Per-slot filament payload empty for %s", job.filename)
             return
+        job.label(filament_data)
         self.printer_data.gcode_filament_data = filament_data
-        self._gcode_filament_fetched = job_key
-        self.logger.debug("Gcode proxy filament data cached for %s", filename)
+        self._gcode_job_done = True
+        self.logger.debug("Per-slot filament data cached for %s", job.filename)
 
     def _attributes_handler(self, data: dict[str, Any]) -> None:
         """

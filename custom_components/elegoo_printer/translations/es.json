@@ -29,11 +29,13 @@
           "ip_address": "Dirección IP de la Impresora",
           "cc2_access_code": "Código de acceso (opcional)",
           "gcode_proxy_url": "URL del proxy GCode (opcional)",
+          "gcode_printer_download": "Descargar el G-code desde la impresora",
           "proxy_host": "Host del proxy (opcional)",
           "allow_printer_offline": "La impresora está apagada con frecuencia"
         },
         "data_description": {
           "gcode_proxy_url": "URL base del elegoo-printer-proxy (host, host:puerto o URL http(s); se usa http si omite el esquema). Dejar en blanco para desactivar.",
+          "gcode_printer_download": "Rellena los sensores de filamento por ranura leyendo el G-code de cada impresión desde la impresora cuando termina la impresión. La impresora envía el archivo completo. Se ignora si hay una URL del proxy GCode configurada.",
           "proxy_host": "Host de un proxy hacia adelante para conectar a través de él (dirección IP o nombre de host). Dejar en blanco para conectar directamente con la impresora. Cuando se establezca, el control MQTT, las cargas de g-code y la cámara se enrutarán a través del proxy.",
           "allow_printer_offline": "Completar la configuración aunque no se pueda acceder a la impresora. Todas las entidades quedan \"Unavailable\" (no disponibles) hasta que se encienda, en lugar de que la integración informe un error de configuración. Nota: una dirección IP incorrecta o una impresora inaccesible parecen entonces exactamente una impresora apagada."
         }
@@ -63,6 +65,7 @@
           "proxy_enabled": "Activar el servidor proxy",
           "has_canvas": "Canvas/AMS instalado",
           "gcode_proxy_url": "URL del proxy GCode (opcional)",
+          "gcode_printer_download": "Descargar el G-code desde la impresora",
           "external_ip": "Dirección externa (opcional, para configuraciones de red avanzadas)",
           "allow_printer_offline": "La impresora está apagada con frecuencia"
         },
@@ -70,6 +73,7 @@
           "proxy_enabled": "Enruta los comandos de la impresora y la transmisión de cámara a través de una única conexión dentro de Home Assistant, evitando el límite de conexiones simultáneas de la impresora.",
           "has_canvas": "Habilita entidades de filamento por ranura para una unidad Canvas (AMS) multimaterial conectada.",
           "gcode_proxy_url": "URL base del elegoo-printer-proxy (host, host:puerto o URL http(s). Se usa HTTP si omite el esquema). Dejar en blanco para desactivar.",
+          "gcode_printer_download": "Rellena los sensores de filamento por ranura leyendo el principio y el final del G-code de cada impresión desde la impresora cuando termina la impresión. Una impresión que se detiene antes de tiempo se lee completa. Se ignora si hay una URL del proxy GCode configurada.",
           "external_ip": "Solo lo usa el servidor proxy integrado: la dirección que otros dispositivos deben usar para acceder a él. Dejar en blanco para detectar automáticamente la dirección de Home Assistant. Para configuraciones de Kubernetes/Docker o proxy inverso. Los puertos 3030 y 3031 se agregan automáticamente.",
           "allow_printer_offline": "Completar la configuración aunque no se pueda acceder a la impresora. Todas las entidades quedan \"Unavailable\" (no disponibles) hasta que se encienda, en lugar de que la integración informe un error de configuración. Nota: una dirección IP incorrecta o una impresora inaccesible parecen entonces exactamente una impresora apagada."
         }

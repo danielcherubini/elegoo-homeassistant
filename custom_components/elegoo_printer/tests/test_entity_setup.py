@@ -128,7 +128,9 @@ FDM_ENTITY_COUNTS = {
     "light": 1,
     "number": 2,
     "select": 1,
-    "sensor": 35,
+    # 35 + the 14 per-slot filament sensors, which a V3 FDM printer gets
+    # without a proxy URL, since the G-code download is on by default.
+    "sensor": 49,
     "update": 1,
 }
 

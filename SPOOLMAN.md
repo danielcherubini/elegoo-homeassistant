@@ -6,9 +6,10 @@ There are three approaches depending on your printer and firmware:
 
 | Printer | Firmware | Method | Per-Slot | Live Tracking |
 |---------|----------|--------|----------|---------------|
-| Centauri Carbon 2 | Stock | [Automated via gcode capture proxy](#centauri-carbon-2-automated-per-slot-tracking) | Yes (4 Canvas slots) | No (on complete) |
+| Centauri Carbon 2 | Stock | [Automated, from the printer's G-code](#centauri-carbon--centauri-carbon-2--automated-per-slot-tracking) | Yes (4 Canvas slots) | No (on complete) |
+| Centauri Carbon | Stock | [Automated, from the printer's G-code](#centauri-carbon--centauri-carbon-2--automated-per-slot-tracking) | Yes (4 Canvas slots) | No (on complete) |
 | Centauri Carbon | OpenCentauri | [Total Extrusion sensor](#centauri-carbon-with-opencentauri-firmware) | No (single spool) | Yes (every 100mm) |
-| Centauri Carbon | Stock | [Filename template workaround](#centauri-carbon-stock-firmware-filename-workaround) | No (single spool) | No (on complete) |
+| Centauri Carbon | Stock, G-code not readable | [Filename template workaround](#centauri-carbon--stock-firmware-filename-workaround-g-code-not-readable-single-filament-print) | No (single spool) | No (on complete) |
 
 All approaches require:
 
@@ -24,15 +25,14 @@ All approaches require:
 
 ```mermaid
 flowchart LR
-  subgraph cc2Flow [CC1 & CC2 - Per-Slot via Proxy]
-    Slicer2[ElegooSlicer] -->|upload| Proxy[GCode Capture Proxy]
-    Proxy -->|JSON metadata| HAElegoo2[HA Elegoo Integration]
-    CC2Printer[Printer] -->|"MQTT / WebSocket"| HAElegoo2
-    HAElegoo2 -->|"A1-A4 sensors"| Cache2["Cache Automation (event → template sensor)"]
-    Cache2 -->|"on complete"| Auto2[Spoolman Push Automation]
+  subgraph cc2Flow [CC1 & CC2 - Per-Slot from the printer's G-code]
+    Slicer2[ElegooSlicer] -->|upload| CC2Printer[Printer]
+    CC2Printer -->|"G-code, read after the print ends"| HAElegoo2[HA Elegoo Integration]
+    CC2Printer -->|"MQTT / WebSocket"| HAElegoo2
+    HAElegoo2 -->|"A1-A4 sensors, with task id and result"| Auto2[Spoolman Push Automation]
   end
 
-  subgraph cc1Flow [CC1 without proxy - Filename Workaround]
+  subgraph cc1Flow [CC1, G-code not readable - Filename Workaround]
     Slicer1["ElegooSlicer (custom filename)"] -->|upload| CC1Printer[CC1 Printer]
     CC1Printer -->|MQTT| HAElegoo1[HA Elegoo Integration]
     HAElegoo1 -->|"filename cached by existing automation"| Auto1[Spoolman Push Automation]
@@ -47,20 +47,31 @@ flowchart LR
   SpoolmanHA --> SpoolmanServer
 ```
 
-Uses the [elegoo-printer-proxy](https://github.com/lantern-eight/elegoo-printer-proxy) to capture per-slot filament data from each uploaded gcode file. The proxy parses `; filament used [g]` and `; filament_settings_id` from the gcode to determine how much each Canvas slot uses and what filament is loaded.
+When a print ends, the integration reads the print's G-code back from the printer and parses `; filament used [g]` and `; filament_settings_id` from it to determine how much each Canvas slot used and what filament was loaded. Both printers serve the uploaded file byte for byte on stock firmware (verified on Centauri Carbon 2 02.01.01.07 and 02.01.01.13, and Centauri Carbon V1.4.49), but only while idle: they refuse to send a file while printing, so the read waits for the print to end and takes about a second.
 
-The integration exposes this data as sensors when the proxy URL is configured (Settings → Integrations → Elegoo → Configure):
+If you run the [elegoo-printer-proxy](https://github.com/lantern-eight/elegoo-printer-proxy) and set its URL in the integration options, the proxy supplies the same data instead, captured as each file is uploaded, and the printer is not asked.
+
+The integration exposes this data as sensors. Reading the G-code from the printer is on by default; untick **Download G-code from the printer** (Settings → Devices & services → Elegoo → Configure) to turn it off:
 
 > **This chain applies to both printers.** Examples below use the CC2's
 > entity ids; for a Centauri Carbon (CC1), substitute `centauri_carbon_`
-> for `centauri_carbon_2_` in every entity id, create the matching
-> `sensor.centauri_carbon_cached_slot_data` template sensor, and use
-> different event names (`cache_cc1_data` / `reset_cc1_data`) so the two
-> printers' caches don't overwrite each other. Duplicate the cache, reset,
-> and push automations once per printer.
+> for `centauri_carbon_2_` in every entity id, create a matching
+> `input_text.centauri_carbon_last_pushed_task_id` helper, and duplicate the
+> push automation once per printer.
 
-**Proxy-only sensors** (created only when a proxy URL is configured):
-* `sensor.centauri_carbon_2_a1_grams` through `a4_grams` — per-slot planned weight
+**Per-slot sensors** (created when the G-code is read from the printer, the default, or when a proxy URL is configured):
+* `sensor.centauri_carbon_2_a1_grams` through `a4_grams` — per-slot weight the
+  print used. Each carries the print it belongs to as attributes: `task_id`,
+  `filename`, `print_result` (`complete`, `stopped` or `error` once the print
+  ends) and `usage`, which says what the weight stands for:
+    - `whole_print`: the print completed, so it used the slicer's full figure
+    - `until_stop`: the print stopped early, and the weight is an estimate of
+      what it used up to `stopped_at_layer`; the slicer's full figure is in
+      `planned_grams`
+    - `planned`: the print stopped early but no estimate could be made (the
+      data came from the proxy, or the file has no layer markers), so the
+      weight is the slicer's full figure
+    - empty while the print runs
 * `sensor.centauri_carbon_2_a1_cubic_centimeters` through
   `a4_cubic_centimeters` — per-slot volume
 * `sensor.centauri_carbon_2_a1_length_millimeters` through
@@ -69,24 +80,36 @@ The integration exposes this data as sensors when the proxy URL is configured (S
 * `sensor.centauri_carbon_2_total_filament_changes` — number of
   filament changes in the print
 
-**Canvas sensors** (always created for CC2, enhanced by proxy data when available):
+**Canvas sensors** (always created for CC2, enhanced by the G-code data when available):
 * `sensor.centauri_carbon_2_a1_name` through `a4_name` — filament
-  preset name (proxy names take priority, falls back to MQTT file
-  detail, then Canvas tray data)
+  preset name (names from the G-code take priority, falls back to MQTT
+  file detail, then Canvas tray data)
 * `sensor.centauri_carbon_2_a1_color` through `a4_color` — filament
   hex color (from MQTT file detail or Canvas tray)
 
 ### How it works
 
-1. ElegooSlicer uploads gcode through the proxy → proxy saves per-slot metadata
-2. HA integration fetches proxy data when a print starts → per-slot sensors populate
-3. A cache automation fires an event; a template sensor stores the slot data in a `slot_data` attribute (slot sensors clear to "unknown" on print complete)
-4. On print complete, the push automation reads the cached data, matches each filament name to a Spoolman spool, and calls `spoolman.use_spool_filament`
+1. ElegooSlicer uploads the gcode to the printer
+2. When the print ends, the HA integration reads the G-code from the printer (or asks the proxy, when its URL is set) → per-slot sensors populate, with the print's task id and how it ended
+3. The sensors keep that data until the next print starts
+4. Once the data is in, the push automation matches each filament name to a Spoolman spool and calls `spoolman.use_spool_filament`, once per task id
+
+**A print that stops early** (cancelled on the screen or from Home Assistant,
+or stopped by an error) is estimated rather than skipped. The integration
+remembers the last layer the printer reported, then follows the G-code's
+extrusion for each filament up to that layer. It counts that layer as half done
+and the filament changes the printer purged on the way. It then scales the
+slicer's figures for each slot by that share, so a print stopped halfway up
+uses about half its filament, by slot. The estimate is close (within about
+one layer), not exact.
+
+A print that ends while Home Assistant is down is not read: the printer stops
+reporting the print the moment it ends, so there is nothing to read once Home
+Assistant is back. A restart while a print runs is fine.
 
 ### Prerequisites
 
-* [elegoo-printer-proxy](https://github.com/lantern-eight/elegoo-printer-proxy) running and configured
-* Proxy URL configured in the integration options
+* Nothing extra for the per-slot data on stock firmware: **Download G-code from the printer** is on by default (alternatively, [elegoo-printer-proxy](https://github.com/lantern-eight/elegoo-printer-proxy) running, with its URL in the integration options)
 * Spoolman filament names matching ElegooSlicer filament preset names
 * The following `rest_command` added to your `configuration.yaml` (reload or restart HA after adding):
     - The automations query the Spoolman server directly via rest_command for spool lookup, then use the HA service for deduction
@@ -99,67 +122,29 @@ rest_command:
     content_type: "application/json"
 ```
 
-### Required helper
+### Required helpers
 
-Add this template sensor to `configuration.yaml`, then reload the template
-integration (Settings → Devices & Services → Template → Reload, or restart HA):
+Add a text helper that remembers the last print pushed to Spoolman, so the
+same print is never deducted twice (Settings → Devices & Services → Helpers
+→ Create helper → Text, or in YAML):
 
 ```yaml
-template:
-  - sensor:
-      - name: "Centauri Carbon 2 Cached Slot Data"
-        unique_id: centauri_carbon_2_cached_slot_data
-        state: >
-          {{ 'cached' if trigger.event.event_type == 'cache_cc2_data'
-             else 'empty' }}
-        attributes:
-          slot_data: >
-            {% if trigger.event.event_type == 'cache_cc2_data' %}
-              {{ {'task_id': trigger.event.data.task_id,
-                 'a1': {'name': trigger.event.data.n1,
-                        'grams': trigger.event.data.g1 | float(0)},
-                 'a2': {'name': trigger.event.data.n2,
-                        'grams': trigger.event.data.g2 | float(0)},
-                 'a3': {'name': trigger.event.data.n3,
-                        'grams': trigger.event.data.g3 | float(0)},
-                 'a4': {'name': trigger.event.data.n4,
-                        'grams': trigger.event.data.g4 | float(0)}} }}
-            {% else %}
-              {{ {'task_id': trigger.event.data.task_id,
-                 'a1': {'name': '', 'grams': 0},
-                 'a2': {'name': '', 'grams': 0},
-                 'a3': {'name': '', 'grams': 0},
-                 'a4': {'name': '', 'grams': 0}} }}
-            {% endif %}
-        trigger:
-          - trigger: event
-            event_type:
-              - cache_cc2_data
-              - reset_cc2_data
+input_text:
+  centauri_carbon_2_last_pushed_task_id:
+    name: "Centauri Carbon 2 Last Pushed Task Id"
 ```
 
-The sensor's main state is only a `cached` / `empty` marker; the data lives
-in the `slot_data` attribute, which Home Assistant stores as a native
-dictionary.
+It is needed because the per-slot sensors are written again for a print that
+was already pushed: a Home Assistant restart, an integration reload (saving
+the printer's options does one) or the printer dropping off Wi-Fi rewrites
+them, so without the helper that print's filament would be deducted again.
 
-**Why a template sensor instead of an `input_text` helper.** The cache holds
-the filament names of all four slots, and Home Assistant *states* are capped
-at 255 characters. Verbose slicer preset names (brand + material + color
-profile) easily exceed the cap, and HA then rejects the whole
-`input_text.set_value` write — the cache stayed empty and the
-completion push never ran. Template sensor attributes have no such limit, so the cache
-holds the full data. The events only carry short strings; the sensor
-assembles the dictionary itself, and no `to_json` / `from_json` juggling is
-needed anywhere.
-
-The `task_id` inside the attribute ties the cache to the print it was
-captured for: the push automation below only acts when it matches the printer's
-current task id, so a cache that survived a Home Assistant restart (template
-sensor states are restored) can never be applied to a different print.
-
-**Migrating from the `input_text` version:** add the sensor, replace the three
-automations below, and delete the old `input_text.centauri_carbon_2_cached_slot_data`
-helper.
+**Migrating from the cache version:** this chain no longer needs a cache,
+because the per-slot sensors now keep a finished print's data until the next
+print starts. Delete the **Cache CC2 Slot Data** and **Reset CC2 Slot Cache
+on New Job** automations and the `sensor.centauri_carbon_2_cached_slot_data`
+template sensor, keep the text helper, and replace the push automation with
+the one below.
 
 ### Optional: Per-slot Spoolman remaining weight sensors
 
@@ -343,22 +328,25 @@ update_spoolman_from_filament_name:
                           Spoolman manually.
 ```
 
-### Automation: Cache CC2 Slot Data
+### Automation: CC2 Spoolman Update
 
-Fires the `cache_cc2_data` event whenever the proxy sensors populate; the
-template sensor above turns it into the `slot_data` attribute. Required
-because the sensors clear to "unknown" on print complete.
+Pushes what a print used to Spoolman for each slot that consumed filament,
+once the per-slot data for that print is in: the whole print when it
+completed, the estimate up to the stop when it stopped early.
 
-**Trigger on all four slot sensors, with `mode: restart` and a settle
-delay.** The integration writes the four slot sensors one after another
-through the state machine, so an automation that triggers on slot 1
-alone and reads immediately can snapshot slots 2–4 at their *previous*
-print's values — a multi-color print then caches one real slot and
-zeros for the rest, and Spoolman gets under-deducted. Any slot updating
-restarts the delay, so the final write always sees a complete set.
+It triggers on the per-slot sensors, not on `print_status`: the G-code is read
+after the print ends, so the data arrives a moment after `complete`. Any slot
+updating restarts a short settle delay, so the push sees all four slots of the
+same read.
+
+The push happens only when the sensors' `usage` is `whole_print` or
+`until_stop` (a `planned` figure is the slicer's plan for a print that did not
+finish, not what it used), and only once per task id: the task id is recorded in the text helper before pushing,
+and a print whose task id is already there is skipped. Re-printing the same
+file gets a new task id, so it is deducted again.
 
 ```yaml
-alias: Cache CC2 Slot Data
+alias: CC2 Spoolman Update
 mode: restart
 triggers:
   - entity_id:
@@ -367,144 +355,60 @@ triggers:
       - sensor.centauri_carbon_2_a3_grams
       - sensor.centauri_carbon_2_a4_grams
     trigger: state
-conditions:
-  - condition: template
-    value_template: >
-      {{ trigger.to_state.state not in ['unknown', 'unavailable'] }}
 actions:
   - delay: "00:00:02"
-  # The event carries short strings only; the template sensor assembles the
-  # dictionary. The task id ties the cache to this print (see the sensor above).
-  - event: cache_cc2_data
-    event_data:
-      task_id: "{{ states('sensor.centauri_carbon_2_task_id') }}"
-      n1: >
-        {% set n = states('sensor.centauri_carbon_2_a1_name') %}
-        {{ '' if n in ['unknown', 'unavailable'] else n }}
-      g1: "{{ states('sensor.centauri_carbon_2_a1_grams') | float(0) | round(2) }}"
-      n2: >
-        {% set n = states('sensor.centauri_carbon_2_a2_name') %}
-        {{ '' if n in ['unknown', 'unavailable'] else n }}
-      g2: "{{ states('sensor.centauri_carbon_2_a2_grams') | float(0) | round(2) }}"
-      n3: >
-        {% set n = states('sensor.centauri_carbon_2_a3_name') %}
-        {{ '' if n in ['unknown', 'unavailable'] else n }}
-      g3: "{{ states('sensor.centauri_carbon_2_a3_grams') | float(0) | round(2) }}"
-      n4: >
-        {% set n = states('sensor.centauri_carbon_2_a4_name') %}
-        {{ '' if n in ['unknown', 'unavailable'] else n }}
-      g4: "{{ states('sensor.centauri_carbon_2_a4_grams') | float(0) | round(2) }}"
-```
-
-### Automation: Reset CC2 Slot Cache on New Job
-
-Zeroes the cache whenever a new task id appears, by firing the
-`reset_cc2_data` event. Without this, a print
-whose upload never reached the capture proxy (for example, the slicer
-was re-added via auto-discovery and uploaded directly to the printer)
-leaves the *previous* print's cache in place — and the completion push
-silently deducts the old print's filament from Spoolman a second time.
-With the reset, an uncaptured print pushes nothing.
-
-Task id is the trigger rather than filename because re-printing the
-same file (multi-plate projects) keeps the filename but always issues
-a fresh task id.
-
-```yaml
-alias: Reset CC2 Slot Cache on New Job
-mode: single
-triggers:
-  - entity_id:
-      - sensor.centauri_carbon_2_task_id
-    trigger: state
-conditions:
+  - variables:
+      task_id: "{{ state_attr('sensor.centauri_carbon_2_a1_grams', 'task_id') }}"
+      slots:
+        - name: "{{ states('sensor.centauri_carbon_2_a1_name') }}"
+          grams: "{{ states('sensor.centauri_carbon_2_a1_grams') }}"
+        - name: "{{ states('sensor.centauri_carbon_2_a2_name') }}"
+          grams: "{{ states('sensor.centauri_carbon_2_a2_grams') }}"
+        - name: "{{ states('sensor.centauri_carbon_2_a3_name') }}"
+          grams: "{{ states('sensor.centauri_carbon_2_a3_grams') }}"
+        - name: "{{ states('sensor.centauri_carbon_2_a4_name') }}"
+          grams: "{{ states('sensor.centauri_carbon_2_a4_grams') }}"
+  # An ended print whose figures are what it used, not yet pushed.
   - condition: template
     value_template: >
-      {{ trigger.to_state.state not in ['unknown', 'unavailable', '']
-         and trigger.from_state is not none
-         and trigger.to_state.state != trigger.from_state.state }}
-actions:
-  # The task id is stored in the reset branch, so the cache stays "valid but
-  # empty" for this task: the push automation treats it as a valid cache with
-  # nothing to push (silent) rather than a missing one (notification).
-  - event: reset_cc2_data
-    event_data:
-      task_id: "{{ states('sensor.centauri_carbon_2_task_id') }}"
-```
-
-### Automation: CC2 Spoolman Update
-
-On print complete, reads the cached slot data from the template sensor's
-`slot_data` attribute and pushes usage to Spoolman for each slot that
-consumed filament.
-
-The push only happens when the cache's `task_id` matches the printer's
-current task id. A cache from a different print (for example, restored after
-a Home Assistant restart) is rejected and reported instead of deducting the
-old print's filament a second time.
-
-```yaml
-alias: CC2 Spoolman Update
-mode: single
-triggers:
-  - entity_id:
-      - sensor.centauri_carbon_2_print_status
-    to: complete
-    trigger: state
-conditions: []
-actions:
-  # state_attr returns the attribute as stored; rendering it through a
-  # template parses the dict back into a native mapping, so slot_data below
-  # is a real dictionary - no to_json/from_json juggling anywhere.
-  - variables:
-      slot_data: "{{ state_attr('sensor.centauri_carbon_2_cached_slot_data', 'slot_data') }}"
-  - choose:
-      - conditions:
-          - condition: template
-            value_template: >
-              {{ slot_data is mapping
-                 and slot_data.get('task_id') == states('sensor.centauri_carbon_2_task_id') }}
-        sequence:
-          - repeat:
-              for_each:
-                - a1
-                - a2
-                - a3
-                - a4
-              sequence:
-                - choose:
-                    - conditions:
-                        - condition: template
-                          value_template: >
-                            {% set slot = slot_data.get(repeat.item, {}) %}
-                            {{ slot.get('grams', 0) | float(0) > 0
-                               and slot.get('name', '') not in ['', none, 'None'] }}
-                      sequence:
-                        - action: script.update_spoolman_from_filament_name
-                          data:
-                            filament_name: "{{ slot_data[repeat.item]['name'] }}"
-                            use_weight: "{{ slot_data[repeat.item]['grams'] | float | round(2) }}"
-    default:
-      - action: persistent_notification.create
-        data:
-          title: "Spoolman: CC2 no cached slot data"
-          message: >
-            CC2 print completed but no usable cached slot data was found
-            (no cache, or the cache belongs to a different print).
-            Filament usage was not tracked. Make sure the gcode capture
-            proxy is configured and the "Cache CC2 Slot Data" automation
-            is enabled.
+      {{ task_id not in [none, '']
+         and state_attr('sensor.centauri_carbon_2_a1_grams', 'usage')
+             in ['whole_print', 'until_stop']
+         and slots | selectattr('grams', 'is_number') | list | length > 0
+         and task_id != states('input_text.centauri_carbon_2_last_pushed_task_id') }}
+  # Recorded before pushing, so a repeat can never deduct twice.
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.centauri_carbon_2_last_pushed_task_id
+    data:
+      value: "{{ task_id }}"
+  - repeat:
+      for_each: "{{ slots }}"
+      sequence:
+        - if:
+            - condition: template
+              value_template: >
+                {{ repeat.item.grams | float(0) > 0
+                   and repeat.item.name not in ['', 'unknown', 'unavailable'] }}
+          then:
+            - action: script.update_spoolman_from_filament_name
+              data:
+                filament_name: "{{ repeat.item.name }}"
+                use_weight: "{{ repeat.item.grams | float | round(2) }}"
 ```
 
 ---
 
-## Centauri Carbon — Stock Firmware Filename Workaround (no proxy, single filament print)
+## Centauri Carbon — Stock Firmware Filename Workaround (G-code not readable, single filament print)
 
-> **If you run the gcode capture proxy, skip this section** — the CC1
-> gets full per-slot tracking through the same chain as the CC2, [documented
+> **Skip this section if the per-slot sensors fill in when a print
+> starts.** On stock firmware the integration reads the CC1's G-code just
+> like the CC2's (verified on V1.4.49), so the CC1 gets full per-slot
+> tracking through the same chain as the CC2, [documented
 > above](#centauri-carbon--centauri-carbon-2--automated-per-slot-tracking).
+> The same applies if you run the gcode capture proxy.
 
-For the Centauri Carbon on stock firmware without the capture proxy, there is no per-slot data source and no Total Extrusion sensor. This workaround embeds the filament name and planned weight into the filename using ElegooSlicer template variables, then parses them on print complete. It tracks a single filament per print (no per-slot breakdown). Works for CC1's without a canvas, or single filament print.
+This workaround is for a Centauri Carbon whose G-code cannot be read (the **Download G-code from the printer** option is off, or a firmware that does not serve its files) and that has no Total Extrusion sensor. It embeds the filament name and planned weight into the filename using ElegooSlicer template variables, then parses them on print complete. It tracks a single filament per print (no per-slot breakdown). Works for CC1's without a canvas, or single filament print.
 
 ### ElegooSlicer setup
 
@@ -524,6 +428,10 @@ The `{total_weight}` and `{filament_preset[0]}` variables are available in Elego
 
 * The shared `script.update_spoolman_from_filament_name` from the [CC2 section above](#shared-script-update-spoolman-from-filament-name)
 * An `input_text` helper: `input_text.centauri_carbon_last_file` (max length 255)
+* An `input_text` helper that remembers the last print pushed to Spoolman:
+  `input_text.centauri_carbon_last_pushed_task_id`. A restart, an integration
+  reload or a Wi-Fi drop takes `print_status` through `unavailable` and back to
+  `complete`, which would otherwise deduct the same print again
 * The "Cache 3D Print Filename" automation below — the printer's
   `file_name` sensor clears on print complete, so the filename
   must be cached when it first appears
@@ -577,8 +485,19 @@ triggers:
       - sensor.centauri_carbon_print_status
     to: complete
     trigger: state
-conditions: []
+conditions:
+  # Already deducted: a restart, reload or Wi-Fi drop re-fires `to: complete`.
+  - condition: template
+    value_template: >
+      {{ states('sensor.centauri_carbon_task_id')
+         != states('input_text.centauri_carbon_last_pushed_task_id') }}
 actions:
+  # Recorded before pushing, so a repeat can never deduct twice.
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.centauri_carbon_last_pushed_task_id
+    data:
+      value: "{{ states('sensor.centauri_carbon_task_id') }}"
   - variables:
       filename: >
         {{ states('input_text.centauri_carbon_last_file') | replace('.gcode', '') }}
@@ -615,7 +534,7 @@ The Total Filament Used sensor is available on the Centauri Carbon with the [Ope
 
 When using the Centauri Carbon, install OpenCentauri firmware first. Only the patched version is required. If you already had this integration installed before installing OpenCentauri, remove and re-add your printer so the Total Filament Used sensor is made available.
 
-> **Note:** The automations below use manual spool ID selection. They have not been tested with the Centauri Carbon 2 and filament change is not automated. For the CC2, consider using the [automated per-slot tracking](#centauri-carbon-2-automated-per-slot-tracking) instead.
+> **Note:** The automations below use manual spool ID selection. They have not been tested with the Centauri Carbon 2 and filament change is not automated. For the CC2, consider using the [automated per-slot tracking](#centauri-carbon--centauri-carbon-2--automated-per-slot-tracking) instead.
 
 ### Required helpers
 

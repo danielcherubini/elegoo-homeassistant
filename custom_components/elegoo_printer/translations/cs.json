@@ -29,11 +29,13 @@
           "ip_address": "IP adresa tiskárny",
           "cc2_access_code": "Přístupový kód (volitelné)",
           "gcode_proxy_url": "URL proxy GCode (volitelné)",
+          "gcode_printer_download": "Stahovat G-code z tiskárny",
           "proxy_host": "Hostitel proxy (volitelné)",
           "allow_printer_offline": "Tiskárna je často vypnutá"
         },
         "data_description": {
           "gcode_proxy_url": "Základní URL elegoo-printer-proxy (hostitel, hostitel:port nebo http(s) URL; bez schématu se použije http). Nechte prázdné pro deaktivaci.",
+          "gcode_printer_download": "Vyplní senzory filamentu pro každý slot načtením G-code každého tisku z tiskárny po jeho dokončení. Tiskárna posílá celý soubor. Ignoruje se, pokud je nastavena URL proxy GCode.",
           "proxy_host": "Hostitel směrovacího proxy, přes který se připojíte (IP adresa nebo název hostitele). Nechte prázdné pro přímé připojení k tiskárně. Pokud je nastaveno, řízení MQTT, nahrávání g-code a kamera se směřují přes proxy.",
           "allow_printer_offline": "Dokončit nastavení, i když je tiskárna nedostupná. Všechny entity zůstanou \"Unavailable\" (nedostupné), dokud se tiskárna nezapne, místo aby integrace hlásila neúspěšné nastavení. Poznámka: špatná IP adresa nebo nedostupná tiskárna pak vypadá úplně stejně jako vypnutá tiskárna."
         }
@@ -63,6 +65,7 @@
           "proxy_enabled": "Povolit proxy server",
           "has_canvas": "Canvas/AMS nainstalováno",
           "gcode_proxy_url": "URL proxy GCode (volitelné)",
+          "gcode_printer_download": "Stahovat G-code z tiskárny",
           "external_ip": "Externí adresa (volitelné, pro pokročilé sítě)",
           "allow_printer_offline": "Tiskárna je často vypnutá"
         },
@@ -70,6 +73,7 @@
           "proxy_enabled": "Směruje příkazy tiskárny a stream kamery přes jedno připojení v Home Assistant, čímž obchází limit tiskárny na současná připojení.",
           "has_canvas": "Povolí entity filamentů pro každý slot připojené jednotky Canvas (AMS) pro více materiálů.",
           "gcode_proxy_url": "Základní URL elegoo-printer-proxy (hostitel, hostitel:port nebo http(s) URL. Bez schématu se použije HTTP). Nechte prázdné pro deaktivaci.",
+          "gcode_printer_download": "Vyplní senzory filamentu pro každý slot načtením začátku a konce G-code každého tisku z tiskárny po jeho dokončení. Tisk, který skončí předčasně, se načte celý. Ignoruje se, pokud je nastavena URL proxy GCode.",
           "external_ip": "Používá se pouze vestavěným proxy serverem: adresa, kterou by ostatní zařízení měla použít pro přístup. Nechte prázdné pro automatickou detekci adresy Home Assistant. Pro Kubernetes/Docker nebo reverzní proxy nastavení. Porty 3030 a 3031 budou přidány automaticky.",
           "allow_printer_offline": "Dokončit nastavení, i když je tiskárna nedostupná. Všechny entity zůstanou \"Unavailable\" (nedostupné), dokud se tiskárna nezapne, místo aby integrace hlásila neúspěšné nastavení. Poznámka: špatná IP adresa nebo nedostupná tiskárna pak vypadá úplně stejně jako vypnutá tiskárna."
         }
