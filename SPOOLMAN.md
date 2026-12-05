@@ -72,6 +72,14 @@ The integration exposes this data as sensors. Reading the G-code from the printe
       data came from the proxy, or the file has no layer markers), so the
       weight is the slicer's full figure
     - empty while the print runs
+
+  `filament_name` is the slicer's name for the filament those grams belong
+  to. A1–A4 follow the G-code's filament order (the first filament is A1),
+  and the printers do not report which tray each filament was printed from.
+  So when a print sends a filament to another tray, the `a1_name` sensor
+  (the spool loaded in tray 1) can describe a different filament from A1's
+  grams. `filament_name` always matches the grams, and the push automation
+  below deducts by it.
 * `sensor.centauri_carbon_2_a1_cubic_centimeters` through
   `a4_cubic_centimeters` — per-slot volume
 * `sensor.centauri_carbon_2_a1_length_millimeters` through
@@ -81,9 +89,9 @@ The integration exposes this data as sensors. Reading the G-code from the printe
   filament changes in the print
 
 **Canvas sensors** (always created for CC2, enhanced by the G-code data when available):
-* `sensor.centauri_carbon_2_a1_name` through `a4_name` — filament
-  preset name (names from the G-code take priority, falls back to MQTT
-  file detail, then Canvas tray data)
+* `sensor.centauri_carbon_2_a1_name` through `a4_name` — the filament
+  loaded in that Canvas tray, falling back to the slicer's name from the
+  G-code
 * `sensor.centauri_carbon_2_a1_color` through `a4_color` — filament
   hex color (from MQTT file detail or Canvas tray)
 
@@ -103,9 +111,9 @@ slicer's figures for each slot by that share, so a print stopped halfway up
 uses about half its filament, by slot. The estimate is close (within about
 one layer), not exact.
 
-A print that ends while Home Assistant is down is not read: the printer stops
-reporting the print the moment it ends, so there is nothing to read once Home
-Assistant is back. A restart while a print runs is fine.
+A print seen before Home Assistant shuts down is saved and picked up when
+Home Assistant returns, even if it ended meanwhile. A print that both starts
+and ends while Home Assistant is down is not covered.
 
 ### Prerequisites
 
@@ -335,9 +343,10 @@ once the per-slot data for that print is in: the whole print when it
 completed, the estimate up to the stop when it stopped early.
 
 It triggers on the per-slot sensors, not on `print_status`: the G-code is read
-after the print ends, so the data arrives a moment after `complete`. Any slot
-updating restarts a short settle delay, so the push sees all four slots of the
-same read.
+after the print ends, so the data arrives a moment after `complete`. Each run
+waits a moment first, so the push sees all four slots of the same read. Runs
+queue rather than restart: a push that has started always finishes, even if a
+sensor updates or the printer drops off Wi-Fi while Spoolman is answering.
 
 The push happens only when the sensors' `usage` is `whole_print` or
 `until_stop` (a `planned` figure is the slicer's plan for a print that did not
@@ -347,7 +356,9 @@ file gets a new task id, so it is deducted again.
 
 ```yaml
 alias: CC2 Spoolman Update
-mode: restart
+mode: queued
+max: 10
+max_exceeded: silent
 triggers:
   - entity_id:
       - sensor.centauri_carbon_2_a1_grams
@@ -360,13 +371,21 @@ actions:
   - variables:
       task_id: "{{ state_attr('sensor.centauri_carbon_2_a1_grams', 'task_id') }}"
       slots:
-        - name: "{{ states('sensor.centauri_carbon_2_a1_name') }}"
+        - name: >-
+            {{ state_attr('sensor.centauri_carbon_2_a1_grams', 'filament_name')
+               or states('sensor.centauri_carbon_2_a1_name') }}
           grams: "{{ states('sensor.centauri_carbon_2_a1_grams') }}"
-        - name: "{{ states('sensor.centauri_carbon_2_a2_name') }}"
+        - name: >-
+            {{ state_attr('sensor.centauri_carbon_2_a2_grams', 'filament_name')
+               or states('sensor.centauri_carbon_2_a2_name') }}
           grams: "{{ states('sensor.centauri_carbon_2_a2_grams') }}"
-        - name: "{{ states('sensor.centauri_carbon_2_a3_name') }}"
+        - name: >-
+            {{ state_attr('sensor.centauri_carbon_2_a3_grams', 'filament_name')
+               or states('sensor.centauri_carbon_2_a3_name') }}
           grams: "{{ states('sensor.centauri_carbon_2_a3_grams') }}"
-        - name: "{{ states('sensor.centauri_carbon_2_a4_name') }}"
+        - name: >-
+            {{ state_attr('sensor.centauri_carbon_2_a4_grams', 'filament_name')
+               or states('sensor.centauri_carbon_2_a4_name') }}
           grams: "{{ states('sensor.centauri_carbon_2_a4_grams') }}"
   # An ended print whose figures are what it used, not yet pushed.
   - condition: template

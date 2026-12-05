@@ -120,7 +120,9 @@ is replayed up to the last layer it reached, so its sensors show an
 estimate of what it used rather than the whole plan. The A1–A4 grams
 sensors name the print the data belongs to in their `task_id`,
 `filename`, `print_result` and `usage` attributes, so an automation can
-deduct each print once. See
+deduct each print once. A1–A4 follow the G-code's filament order (the
+printers do not report which tray each filament came from), so each grams
+sensor also names its filament in a `filament_name` attribute. See
 [SPOOLMAN.md](SPOOLMAN.md) for automations that push this data to
 Spoolman for spool weight tracking. To turn it off, untick
 **Download G-code from the printer** in the printer's options

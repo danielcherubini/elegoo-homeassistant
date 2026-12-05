@@ -64,3 +64,31 @@ def test_a_running_print_has_no_result_yet() -> None:
 
 def test_no_data_means_no_attributes() -> None:
     assert _grams_attributes(PrinterData()) == {}
+
+
+def test_the_grams_name_the_filament_they_belong_to() -> None:
+    """
+    The slicer's name for the filament, from the G-code, not the tray's spool.
+
+    The grams follow the G-code's filament order, and a print can be sent to
+    other trays, so the name sensor (the spool in the tray) may describe a
+    different filament. The automation deducts by this name instead.
+    """
+    printer_data = PrinterData()
+    printer_data.gcode_filament_data = FileFilamentData(
+        per_slot_grams=[3.15, 0.0],
+        filament_names=["ElegooPLA-Basic-Sky Blue", ""],
+    )
+
+    assert _grams_attributes(printer_data)["filament_name"] == (
+        "ElegooPLA-Basic-Sky Blue"
+    )
+
+
+def test_an_unnamed_filament_has_no_name_attribute() -> None:
+    printer_data = PrinterData()
+    printer_data.gcode_filament_data = FileFilamentData(
+        per_slot_grams=[0.0], filament_names=[""]
+    )
+
+    assert "filament_name" not in _grams_attributes(printer_data)
