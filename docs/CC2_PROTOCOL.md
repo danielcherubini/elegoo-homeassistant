@@ -1802,11 +1802,21 @@ Each entry carries the timelapse columns:
 | `task_id` | UUID | stable per print start |
 | `task_name` | `foo.gcode` | the G-code file name |
 | `begin_time` / `end_time` | Unix seconds | printer-local clock — see the clock caveat below |
-| `task_status` | `1`, `2` observed | terminal values 1..3 |
+| `task_status` | `1`, `2` observed | 1 complete, 2 and 3 cancelled (see below) |
 | `time_lapse_video_status` | `0..3` | enum below |
 | `time_lapse_video_url` | `""` / `picture/<name><ts>` / `video/<name>.mp4` | path on the printer, usable directly as the `/download` `file_name` |
 | `time_lapse_video_size` | bytes | > 0 only when status is 2 |
 | `time_lapse_video_duration` | seconds | > 0 only when status is 2 |
+
+`task_status` values: Elegoo's printer web UI (the ElegooLink page ElegooSlicer
+ships, `resources/web/elegoolink/lan_service_web`) copies `task_status` into the
+SDCP `TaskStatus` field and labels it `{0: "Other", 1: "Complete", 2: "Cancel",
+3: "Cancel", 4: "Printing", 5: "Pause"}`. elegoo-link's `PrintTaskDetail` type
+documents 0 other, 1 completed, 2 exception, 3 stopped. Measured on fw
+02.01.01.13 (50 entries): 40 completed prints were 1, and the 10 that did not
+complete were all 2, including prints stopped from the screen. So 2 is not only
+"exception" on the CC2; 3 has not been seen. The integration treats 2 and 3 as a
+print that did not complete.
 
 `time_lapse_video_status` enum (empirical, 45 entries plus follow-up tests):
 

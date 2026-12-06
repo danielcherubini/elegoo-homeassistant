@@ -687,12 +687,12 @@ class TestEndNotSeen:
     def test_an_unknown_history_status_is_logged_and_deducts_nothing(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """A task status outside the measured two is not guessed at."""
+        """A task status that is not an end is not guessed at."""
 
         async def run() -> None:
             client = _client(_FakeDownloader(PAYLOAD))
             _push(client, current_layer=12)
-            with patch.object(client, "_send_command", _history(("task-1", 3))):
+            with patch.object(client, "_send_command", _history(("task-1", 0))):
                 _idle(client)
                 await _settle(client)
 
@@ -701,4 +701,25 @@ class TestEndNotSeen:
             assert filament.print_result is None
 
         asyncio.run(run())
-        assert "task status 3 for task-1" in caplog.text
+        assert "task status 0 for task-1" in caplog.text
+
+    @pytest.mark.parametrize("status", [2, 3])
+    def test_either_cancel_status_is_read_up_to_the_last_layer(
+        self, status: int
+    ) -> None:
+        """Elegoo labels both 2 and 3 "Cancel": a print that did not complete."""
+
+        async def run() -> None:
+            downloader = _FakeDownloader(PAYLOAD)
+            client = _client(downloader)
+            _push(client, current_layer=12)
+            with patch.object(client, "_send_command", _history(("task-1", status))):
+                _idle(client)
+                await _settle(client)
+
+            assert downloader.stop_layers == [12]
+            filament = client.printer_data.gcode_filament_data
+            assert filament is not None
+            assert filament.print_result == "stopped"
+
+        asyncio.run(run())
