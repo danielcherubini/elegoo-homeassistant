@@ -93,6 +93,12 @@ class TestFilamentUsage:
         usage = _usage("; filament used [g] =   1.0 ,  2.0 ,  3.0  ")
         assert usage.per_slot_grams == [1.0, 2.0, 3.0]
 
+    @pytest.mark.parametrize("bad", ["nan", "inf", "-inf"])
+    def test_a_value_that_is_not_a_number_drops_the_line(self, bad: str):
+        """float() accepts these; they would reach the sensor and every sum."""
+        usage = _usage(f"; filament used [g] = 1.0, {bad}, 3.0")
+        assert usage.per_slot_grams == []
+
     def test_layer_count_written_as_float(self):
         usage = _usage("; total layers count = 42.0")
         assert usage.total_layers == 42

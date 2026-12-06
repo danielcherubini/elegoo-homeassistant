@@ -437,6 +437,41 @@ class TestStoppedPrint:
         assert filament["usage"] == "until_stop"
         assert filament["stopped_at_layer"] == 2
 
+    async def test_the_replay_lets_the_event_loop_run_while_it_reads(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """
+        The replay is CPU work on the loop; a large file must not hold it.
+
+        The yield happens every _REPLAY_YIELD_BYTES, made small here so a
+        small file crosses it several times.
+        """
+        body = _layered_gcode(padding=2000)
+        yields = 0
+        real_sleep = asyncio.sleep
+
+        async def counting_sleep(delay: float, *args: object) -> object:
+            nonlocal yields
+            if delay == 0:
+                yields += 1
+            return await real_sleep(delay, *args)
+
+        monkeypatch.setattr(download, "_REPLAY_YIELD_BYTES", 4096)
+        monkeypatch.setattr(download, "_CHUNK_SIZE", 1024)
+        async with (
+            _FakePrinter(lambda *_: _cc2_download_response(body)) as printer,
+            httpx.AsyncClient() as client,
+        ):
+            downloader = CC2GCodeDownloader(HOST, TOKEN, client, port=printer.port)
+            monkeypatch.setattr(download.asyncio, "sleep", counting_sleep)
+            payload = await downloader.fetch_filament_data(
+                "CC2_part.gcode", stopped_at_layer=2
+            )
+            monkeypatch.setattr(download.asyncio, "sleep", real_sleep)
+
+        assert payload
+        assert yields >= len(body) // 4096 - 1
+
     async def test_a_total_cost_alone_is_scaled_like_the_grams(self):
         body = (
             _layered_gcode()

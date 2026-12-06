@@ -63,6 +63,10 @@ DOWNLOAD_TOTAL_SECONDS = 300
 DOWNLOAD_MAX_ATTEMPTS = 3
 DOWNLOAD_RETRY_SECONDS = 60
 _CHUNK_SIZE = 65_536
+# Replaying a stopped print's extrusion is CPU work on the event loop, about
+# 54 MB/s: a large file of it would hold the loop for seconds, so it gives
+# the loop a turn after every this many bytes (well under 0.1 s of work).
+_REPLAY_YIELD_BYTES = 2 * 1024 * 1024
 _CONTENT_RANGE = re.compile(r"bytes\s+\d+-\d+/(\d+)")
 
 
@@ -102,8 +106,14 @@ async def _read_ends_of_body(
 ) -> GCodeEnds:
     """Stream a response body through, keeping only its two ends."""
     buffer = _EndsBuffer(replay)
+    since_yield = 0
     async for chunk in response.aiter_bytes(_CHUNK_SIZE):
         buffer.feed(chunk)
+        if replay is not None:
+            since_yield += len(chunk)
+            if since_yield >= _REPLAY_YIELD_BYTES:
+                since_yield = 0
+                await asyncio.sleep(0)
     if replay is not None:
         replay.finish()
     return GCodeEnds(bytes(buffer.head), bytes(buffer.tail), buffer.size)

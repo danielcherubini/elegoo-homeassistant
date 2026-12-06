@@ -22,6 +22,7 @@ profile with a long custom start G-code.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -82,13 +83,18 @@ def _floats(line: str) -> list[float]:
     if not match:
         return []
     try:
-        return [
+        values = [
             float(value)
             for value in _LIST_SEPARATOR.split(match.group(1))
             if value.strip()
         ]
     except ValueError:
         return []
+    # float() accepts "nan" and "inf"; either would reach the sensor state
+    # and every sum built on the list.
+    if not all(math.isfinite(value) for value in values):
+        return []
+    return values
 
 
 def _names(line: str) -> list[str]:
