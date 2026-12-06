@@ -752,3 +752,58 @@ def test_the_history_is_asked_again_not_read_from_the_mid_print_cache() -> None:
         assert filament.print_result == "complete"
 
     asyncio.run(run())
+
+
+def test_a_dropped_connection_then_idle_is_settled_by_the_history() -> None:
+    """Seen printing, connection lost, back with the printer idle."""
+
+    async def run() -> None:
+        downloader = _FakeDownloader(PROXY_PAYLOAD)
+        client = _make_client(downloader)  # type: ignore[arg-type]
+        _printing(client)
+        client.printer_data.status.print_info.status = ElegooPrintStatus.PRINTING
+        client.printer_data.status.print_info.current_layer = 12
+        client._maybe_fetch_gcode_filament("/local/part.gcode", "task-1")
+        await client.disconnect()
+        client.printer_data.status.current_status = ElegooMachineStatus.IDLE
+        with patch.object(client, "_send_printer_cmd", _history(client, 1, 80)):
+            client._maybe_fetch_gcode_filament(None, None)
+            await asyncio.gather(*client._background_tasks)
+
+        assert downloader.stop_layers == [None]
+        filament = client.printer_data.gcode_filament_data
+        assert filament is not None
+        assert filament.print_result == "complete"
+
+    asyncio.run(run())
+
+
+def test_no_answer_for_the_print_leaves_the_cached_entry_unused() -> None:
+    """The cached mid-print entry is kept for its other readers, not read."""
+
+    async def run() -> None:
+        downloader = _FakeDownloader(PROXY_PAYLOAD)
+        client = _make_client(downloader)  # type: ignore[arg-type]
+        _printing(client)
+        client.printer_data.status.print_info.status = ElegooPrintStatus.PRINTING
+        client.printer_data.status.print_info.current_layer = 12
+        client._maybe_fetch_gcode_filament("/local/part.gcode", "task-1")
+        client._print_history_detail_handler(
+            {
+                "HistoryDetailList": [
+                    {"TaskId": "task-1", "TaskStatus": 0, "AlreadyPrintLayer": 12}
+                ]
+            }  # type: ignore[typeddict-item]
+        )
+        cached = client.printer_data.print_history["task-1"]
+        client.printer_data.status.current_status = ElegooMachineStatus.IDLE
+        with patch.object(client, "_send_printer_cmd", AsyncMock()):
+            client._maybe_fetch_gcode_filament(None, None)
+            await asyncio.gather(*client._background_tasks)
+
+        assert client.printer_data.print_history["task-1"] is cached
+        filament = client.printer_data.gcode_filament_data
+        assert filament is not None
+        assert filament.print_result is None
+
+    asyncio.run(run())

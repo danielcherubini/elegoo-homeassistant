@@ -113,6 +113,7 @@ def _create_gcode_source(
             http_client,
         )
     else:
+        # The printer's own address, the one the SDCP client connects to.
         source = SdcpGCodeDownloader(printer.ip_address or "", http_client)
     logger.info(
         "Per-slot filament data for printer %s is read from its G-code on the printer",

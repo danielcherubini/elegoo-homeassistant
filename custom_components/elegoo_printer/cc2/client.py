@@ -1964,7 +1964,20 @@ class ElegooCC2Client:
         result = (reply or {}).get("result") or {}
         for task in result.get("history_task_list") or []:
             if task.get("task_id") == task_id:
-                return CC2_TASK_STATUS_RESULTS.get(task.get("task_status"))
+                status = task.get("task_status")
+                if status not in CC2_TASK_STATUS_RESULTS:
+                    self.logger.warning(
+                        "Print history has task status %s for %s, which is "
+                        "not known: its filament use is left empty",
+                        status,
+                        task_id,
+                    )
+                return CC2_TASK_STATUS_RESULTS.get(status)
+        self.logger.warning(
+            "Print %s is not in the printer's print history: how it ended is "
+            "not known, so its filament use is left empty",
+            task_id,
+        )
         return None
 
     def _update_gcode_job_data(self, cc2_view: dict[str, Any]) -> None:

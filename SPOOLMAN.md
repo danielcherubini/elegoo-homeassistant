@@ -112,8 +112,19 @@ uses about half its filament, by slot. The estimate is close (within about
 one layer), not exact.
 
 A print seen before Home Assistant shuts down is saved and picked up when
-Home Assistant returns, even if it ended meanwhile. A print that both starts
-and ends while Home Assistant is down is not covered.
+Home Assistant returns, even if it ended meanwhile: the printer's print
+history says how it ended. A print that both starts and ends while Home
+Assistant is down is not covered.
+
+**When nothing is deducted.** The push only deducts a print whose `usage` is
+`whole_print` or `until_stop`, and otherwise does nothing, without a
+notification. That happens when a print ended unseen (Home Assistant was down,
+or the printer was out of reach) and its print history could not say how it
+ended: the history no longer has it, the printer could not be reached for it,
+or it reported an end the integration does not know. The integration logs a
+warning naming the print in those cases. If a print was not deducted, check
+the `usage` attribute of its A1 grams sensor, and deduct it by hand in
+Spoolman.
 
 ### Prerequisites
 
@@ -387,7 +398,9 @@ actions:
             {{ state_attr('sensor.centauri_carbon_2_a4_grams', 'filament_name')
                or states('sensor.centauri_carbon_2_a4_name') }}
           grams: "{{ states('sensor.centauri_carbon_2_a4_grams') }}"
-  # An ended print whose figures are what it used, not yet pushed.
+  # An ended print whose figures are what it used, not yet pushed. When its
+  # usage could not be worked out (see "When nothing is deducted" above),
+  # this fails and nothing is deducted for that print.
   - condition: template
     value_template: >
       {{ task_id not in [none, '']

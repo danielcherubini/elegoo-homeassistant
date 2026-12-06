@@ -702,9 +702,12 @@ class ElegooPrinterClient(SdcpPrinterClient):
         How a print ended, and its last layer, from the printer's history.
 
         Always asked of the printer: the detail cached for the thumbnail was
-        fetched while the print ran, before it had a result.
+        fetched while the print ran, before it had a result. The cache is
+        left in place (the current job and the history service read it too);
+        the reply replaces the entry, and an entry that is still the cached
+        one means the printer did not answer for this print.
         """
-        self.printer_data.print_history.pop(task_id, None)
+        cached = self.printer_data.print_history.get(task_id)
         try:
             await self._send_printer_cmd(
                 CMD_RETRIEVE_TASK_DETAILS, data={"Id": [task_id]}
@@ -712,8 +715,20 @@ class ElegooPrinterClient(SdcpPrinterClient):
         except PRINT_TRANSPORT_ERRORS:
             return None, None
         task = self.printer_data.print_history.get(task_id)
-        if task is None:
+        if task is None or task is cached:
+            self.logger.warning(
+                "Print %s is not in the printer's print history: how it ended "
+                "is not known, so its filament use is left empty",
+                task_id,
+            )
             return None, None
+        if task.task_status not in _TASK_STATUS_RESULTS:
+            self.logger.warning(
+                "Print history has task status %s for %s, which is not known: "
+                "its filament use is left empty",
+                task.task_status,
+                task_id,
+            )
         return _TASK_STATUS_RESULTS.get(task.task_status), task.already_print_layer
 
     async def _fetch_gcode_filament(self, job: PrintJob) -> None:

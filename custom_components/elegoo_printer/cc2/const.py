@@ -72,7 +72,9 @@ CC2_CMD_PRINT_TASK_LIST = 1036
 CC2_CMD_PRINT_TASK_DETAIL = 1037
 CC2_CMD_DELETE_PRINT_TASK = 1038
 # How a print in the task list (1036) ended, by its task_status: measured 1
-# for a completed print and 2 for a stopped one.
+# for a completed print and 2 for a stopped one. The protocol notes allow
+# terminal values 1..3; a value missing here is logged rather than guessed,
+# and the print's usage stays empty, so nothing is deducted for it.
 CC2_TASK_STATUS_RESULTS = {1: "complete", 2: "stopped"}
 CC2_CMD_VIDEO_STREAM = 1042
 CC2_CMD_SET_VIDEO_STREAM = CC2_CMD_VIDEO_STREAM  # Alias for backwards compatibility
