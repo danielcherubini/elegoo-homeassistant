@@ -30,12 +30,14 @@
           "cc2_access_code": "Código de acesso (opcional)",
           "gcode_proxy_url": "URL do proxy GCode (opcional)",
           "proxy_host": "Host do proxy (opcional)",
-          "allow_printer_offline": "A impressora fica desligada com frequência"
+          "allow_printer_offline": "A impressora fica desligada com frequência",
+          "idle_poll_interval": "Intervalo de verificação em repouso (segundos)"
         },
         "data_description": {
           "gcode_proxy_url": "URL base do elegoo-printer-proxy (host, host:porta ou URL http(s); http é usado se o esquema for omitido). Deixe em branco para desativar.",
           "proxy_host": "Host de um proxy de encaminhamento para conectar através dele (endereço IP ou nome de host). Deixe em branco para conectar diretamente à impressora. Quando definido, o controle MQTT, os uploads de g-code e a câmera são roteados através do proxy.",
-          "allow_printer_offline": "Conclua a configuração mesmo quando a impressora estiver inacessível. Todas as entidades ficam \"Unavailable\" (indisponíveis) até ela ser ligada, em vez de a integração reportar uma falha na configuração. Nota: um endereço IP errado ou uma impressora inacessível parece exatamente com uma impressora desligada."
+          "allow_printer_offline": "Conclua a configuração mesmo quando a impressora estiver inacessível. Todas as entidades ficam \"Unavailable\" (indisponíveis) até ela ser ligada, em vez de a integração reportar uma falha na configuração. Nota: um endereço IP errado ou uma impressora inacessível parece exatamente com uma impressora desligada.",
+          "idle_poll_interval": "Com que frequência verificar uma impressora que não está fazendo nada. Uma impressora que está imprimindo, pausando, nivelando, se posicionando ou transferindo um arquivo é sempre verificada a cada 2 segundos. Um número maior mantém o banco de dados do Home Assistant pequeno, porque as temperaturas de uma impressora inativa variam em centésimos de grau e cada mudança é registrada; um número menor faz uma impressão recém-iniciada aparecer mais cedo."
         }
       },
       "mqtt_options": {
@@ -46,13 +48,15 @@
           "external_ip": "Endereço externo (opcional, para configurações de rede avançadas)",
           "mqtt_external_host": "Host do broker MQTT externo (opcional)",
           "mqtt_external_port": "Porta do broker MQTT externo (opcional)",
-          "allow_printer_offline": "A impressora fica desligada com frequência"
+          "allow_printer_offline": "A impressora fica desligada com frequência",
+          "idle_poll_interval": "Intervalo de verificação em repouso (segundos)"
         },
         "data_description": {
           "external_ip": "Substituir o endereço detectado automaticamente com um endereço IP ou nome de host. Deixe em branco para detecção automática. Use para configurações Kubernetes/Docker ou quando estiver atrás de um proxy reverso. As portas 3030 e 3031 serão adicionadas automaticamente.",
           "mqtt_external_host": "Aponte para um broker MQTT existente (por exemplo Mosquitto) em vez de iniciar o embutido. Deixe em branco para usar o broker embutido.",
           "mqtt_external_port": "Porta para o broker MQTT externo especificado acima. O valor padrão é 1883 se deixado em branco.",
-          "allow_printer_offline": "Conclua a configuração mesmo quando a impressora estiver inacessível. Todas as entidades ficam \"Unavailable\" (indisponíveis) até ela ser ligada, em vez de a integração reportar uma falha na configuração. Nota: um endereço IP errado ou uma impressora inacessível parece exatamente com uma impressora desligada."
+          "allow_printer_offline": "Conclua a configuração mesmo quando a impressora estiver inacessível. Todas as entidades ficam \"Unavailable\" (indisponíveis) até ela ser ligada, em vez de a integração reportar uma falha na configuração. Nota: um endereço IP errado ou uma impressora inacessível parece exatamente com uma impressora desligada.",
+          "idle_poll_interval": "Com que frequência verificar uma impressora que não está fazendo nada. Uma impressora que está imprimindo, pausando, nivelando, se posicionando ou transferindo um arquivo é sempre verificada a cada 2 segundos. Um número maior mantém o banco de dados do Home Assistant pequeno, porque as temperaturas de uma impressora inativa variam em centésimos de grau e cada mudança é registrada; um número menor faz uma impressão recém-iniciada aparecer mais cedo."
         }
       },
       "websocket_options": {
@@ -64,14 +68,16 @@
           "has_canvas": "Canvas/AMS instalado",
           "gcode_proxy_url": "URL do proxy GCode (opcional)",
           "external_ip": "Endereço externo (opcional, para configurações de rede avançadas)",
-          "allow_printer_offline": "A impressora fica desligada com frequência"
+          "allow_printer_offline": "A impressora fica desligada com frequência",
+          "idle_poll_interval": "Intervalo de verificação em repouso (segundos)"
         },
         "data_description": {
           "proxy_enabled": "Roteia comandos da impressora e o stream de câmera através de uma única conexão no Home Assistant, contornando o limite de conexões simultâneas da impressora.",
           "has_canvas": "Ativa entidades de filamento por slot para uma unidade Canvas (AMS) multimaterial conectada.",
           "gcode_proxy_url": "URL base do elegoo-printer-proxy (host, host:porta ou URL http(s). HTTP é usado se o esquema for omitido). Deixe em branco para desativar.",
           "external_ip": "Usado apenas pelo servidor proxy integrado: o endereço que outros dispositivos devem usar para acessá-lo. Deixe em branco para detectar automaticamente o endereço do Home Assistant. Para configurações Kubernetes/Docker ou proxy reverso. As portas 3030 e 3031 são adicionadas automaticamente.",
-          "allow_printer_offline": "Conclua a configuração mesmo quando a impressora estiver inacessível. Todas as entidades ficam \"Unavailable\" (indisponíveis) até ela ser ligada, em vez de a integração reportar uma falha na configuração. Nota: um endereço IP errado ou uma impressora inacessível parece exatamente com uma impressora desligada."
+          "allow_printer_offline": "Conclua a configuração mesmo quando a impressora estiver inacessível. Todas as entidades ficam \"Unavailable\" (indisponíveis) até ela ser ligada, em vez de a integração reportar uma falha na configuração. Nota: um endereço IP errado ou uma impressora inacessível parece exatamente com uma impressora desligada.",
+          "idle_poll_interval": "Com que frequência verificar uma impressora que não está fazendo nada. Uma impressora que está imprimindo, pausando, nivelando, se posicionando ou transferindo um arquivo é sempre verificada a cada 2 segundos. Um número maior mantém o banco de dados do Home Assistant pequeno, porque as temperaturas de uma impressora inativa variam em centésimos de grau e cada mudança é registrada; um número menor faz uma impressão recém-iniciada aparecer mais cedo."
         }
       }
     }

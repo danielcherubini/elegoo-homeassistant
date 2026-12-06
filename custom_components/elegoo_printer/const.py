@@ -28,6 +28,11 @@ CONF_PROXY_VIDEO_PORT = "proxy_video_port"
 # failed connection at setup is expected, not an error. See README.
 CONF_ALLOW_PRINTER_OFFLINE = "allow_printer_offline"
 
+# Idle polling (#470): a printer that is doing nothing is polled far less often
+# than one that is printing. The interval is a per-printer option; the busy and
+# offline cadences are fixed. See README.
+CONF_IDLE_POLL_INTERVAL = "idle_poll_interval"
+
 # MQTT settings
 CONF_MQTT_BROKER_ENABLED = "mqtt_broker_enabled"
 CONF_MQTT_EXTERNAL_HOST = "mqtt_external_host"
@@ -50,6 +55,20 @@ PROXY_HOST = "127.0.0.1"
 VIDEO_ENDPOINT = "video"
 VIDEO_PORT = 3031
 WEBSOCKET_PORT = 3030
+
+# Poll cadence (#470). ACTIVE is what a printer that is doing something gets,
+# OFFLINE is the retry cadence for a failed poll (unchanged since #171), and
+# IDLE is the default for a printer reporting ElegooMachineStatus.IDLE --
+# overridable per printer via CONF_IDLE_POLL_INTERVAL.
+POLL_INTERVAL_ACTIVE_SECONDS = 2
+POLL_INTERVAL_OFFLINE_SECONDS = 30
+DEFAULT_IDLE_POLL_INTERVAL_SECONDS = 30
+# The bounds the options form offers and the coordinator re-enforces, because a
+# hand-edited entry can hold anything. An idle poll cannot be faster than the
+# busy poll: below this the option would make an idle printer busier than a
+# printing one, which is the opposite of the feature.
+IDLE_POLL_INTERVAL_MIN_SECONDS = 5
+IDLE_POLL_INTERVAL_MAX_SECONDS = 3600
 
 # Budget for the live TCP reachability probe (#429/#431). It runs only after
 # both UDP discovery attempts have already timed out, so the printer has had
