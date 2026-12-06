@@ -417,4 +417,8 @@ class CC2StatusMapper:
             total_filament_changes=proxy_filament.get("total_filament_changes"),
             estimated_time=proxy_filament.get("estimated_time"),
             slicer_version=proxy.get("slicer_version") if proxy else None,
+            usage=proxy_filament.get("usage"),
+            measured_usage=proxy_filament.get("usage"),
+            stopped_at_layer=proxy_filament.get("stopped_at_layer"),
+            planned_per_slot_grams=proxy_filament.get("planned_per_slot_grams", []),
         )

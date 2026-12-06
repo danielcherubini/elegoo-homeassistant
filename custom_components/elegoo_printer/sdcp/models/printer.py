@@ -65,6 +65,20 @@ class FileFilamentData:
     total_filament_changes: int | None = None
     estimated_time: str | None = None
     slicer_version: str | None = None
+    # The print job this data belongs to, and how it ended ("complete",
+    # "stopped" or "error"; None while it runs), so an automation can tell a
+    # finished print's data from the next print's and deduct it once.
+    task_id: str | None = None
+    print_result: str | None = None
+    # What the per-slot figures stand for once the print has ended:
+    # "whole_print", "until_stop" (estimated up to ``stopped_at_layer``, with
+    # the slicer's figures in ``planned_per_slot_grams``) or "planned".
+    usage: str | None = None
+    # The usage the source worked out from the file itself (the replay of a
+    # stopped print); None when it is the job's result that decides it.
+    measured_usage: str | None = None
+    stopped_at_layer: int | None = None
+    planned_per_slot_grams: list[float] = field(default_factory=list)
 
     @classmethod
     def from_proxy_payload(cls, payload: dict[str, Any]) -> FileFilamentData | None:
@@ -92,6 +106,10 @@ class FileFilamentData:
             total_filament_changes=filament.get("total_filament_changes"),
             estimated_time=filament.get("estimated_time"),
             slicer_version=payload.get("slicer_version"),
+            usage=filament.get("usage"),
+            measured_usage=filament.get("usage"),
+            stopped_at_layer=filament.get("stopped_at_layer"),
+            planned_per_slot_grams=filament.get("planned_per_slot_grams", []),
         )
 
 

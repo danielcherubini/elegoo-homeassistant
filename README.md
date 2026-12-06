@@ -96,28 +96,58 @@ CC2 printers **MUST** be configured for LAN-Only mode:
 - For containerized Home Assistant (Docker/Kubernetes): Use host networking or proper network bridging
 - Port 1883 (MQTT) must be accessible between HA and printer
 
-**Optional GCode capture proxy:** 
+**Per-slot filament data (A1–A4):**
 
 The printers report only a total filament usage value over their normal
 telemetry (MQTT for CC2, SDCP for CC1) — the per-slot breakdown (how
 much each Canvas spool contributed) exists only inside the G-code file.
-The printer can serve that file back over the network (the Centauri
-Carbon 2's `GET /download` answers on recent firmware), but nothing in
-this integration fetches it yet, so the reliable way to get per-slot
-data for a print remains capturing the file as it is uploaded.
+Both printers serve that file back over the network, so when a print
+ends the integration reads its G-code from the printer and parses the
+per-slot usage out of it. On the Centauri Carbon 2 that means the whole
+file (the printer does not support partial downloads), straight from the
+printer even when a forward proxy is set; on the Centauri Carbon only the
+first 4 KB and the last 512 KB, or the whole file for a print that stopped
+early, to work out what it used up to the stop. The printers refuse to
+send a file while printing, so the read waits for the print to end; it
+takes about a second, and the sensors keep the data until the next
+print starts.
 
-The [elegoo-printer-proxy](https://github.com/lantern-eight/elegoo-printer-proxy)
-sits between ElegooSlicer and the printer, transparently capturing
-every G-code file at upload time and parsing out per-slot filament
-data. It supports both the CC2 and the CC1 (Centauri Carbon). Configure
-the proxy URL in the integration options
-(Settings → Integrations → Elegoo → Configure).
-
-With the proxy configured, additional sensors are created: per-slot
-A1–A4 grams, volume, length, and color, plus total filament cost
-and change count when the slicer provides them. See
+This is on by default and creates the per-slot sensors: A1–A4 grams,
+volume and length, plus total filament cost and change count when the
+slicer provides them. With a Canvas, the A1–A4 names come from the
+G-code too. A print that stops early (cancelled, or stopped by an error)
+is replayed up to the last layer it reached, so its sensors show an
+estimate of what it used rather than the whole plan. The A1–A4 grams
+sensors name the print the data belongs to in their `task_id`,
+`filename`, `print_result` and `usage` attributes, so an automation can
+deduct each print once. A1–A4 follow the G-code's filament order (the
+printers do not report which tray each filament came from), so each grams
+sensor also names its filament in a `filament_name` attribute. See
 [SPOOLMAN.md](SPOOLMAN.md) for automations that push this data to
-Spoolman for spool weight tracking.
+Spoolman for spool weight tracking. To turn it off, untick
+**Download G-code from the printer** in the printer's options
+(Settings → Devices & services → Elegoo → Configure).
+
+The print being followed and its data survive a Home Assistant restart:
+the sensors keep the last print's data, and a print that ends while Home
+Assistant is down is read once it is back, with how the print ended taken
+from the printer's print history. For a print that stopped early while
+Home Assistant was down, the Centauri Carbon's history gives the layer it
+stopped at; the Centauri Carbon 2's does not, so its estimate goes up to
+the last layer Home Assistant saw.
+
+Verified on stock firmware (Centauri Carbon 2 02.01.01.07 and
+02.01.01.13, Centauri Carbon V1.4.49). Not covered: a print started from
+a USB drive, and a print that both starts and ends while Home Assistant
+is down. Their per-slot sensors stay empty.
+
+**Optional GCode capture proxy:** the
+[elegoo-printer-proxy](https://github.com/lantern-eight/elegoo-printer-proxy)
+sits between ElegooSlicer and the printer, capturing every G-code file
+at upload time and parsing out the same per-slot data. It is still
+supported for the CC2 and the CC1: set the **GCode proxy URL** in the
+printer's options and the proxy becomes that printer's only source,
+exactly as before. The printer download is then not used.
 
 **Optional: connect a Centauri Carbon 2 *through* the proxy:** the capture
 option above only borrows the proxy's parsed G-code data — Home Assistant
@@ -343,7 +373,7 @@ The integration provides a comprehensive set of entities including **Live Camera
 
 **Firmware update (SDCP V3 printers):** a **Firmware** update entity shows new printer firmware in **Settings → Updates**, with Elegoo's changelog as release notes. It is read-only — SDCP has no command to install firmware, so install it from the printer's screen.
 
-**Filament / Canvas A1–A4 sensors (CC1 and CC2):** Gcode file-detail and optional proxy sensors are created at setup time (proxy extras are only added when a proxy URL is configured). They stay **available** between prints; when there is no current job data they report **unknown** rather than becoming **unavailable**, so automations and history are not disrupted each time a print ends.
+**Filament / Canvas A1–A4 sensors (CC1 and CC2):** Gcode file-detail and per-slot filament sensors are created at setup time (the per-slot sensors when the G-code is read from the printer, which is the default, or when a proxy URL is configured). They stay **available** between prints; when there is no current job data they report **unknown** rather than becoming **unavailable**, so automations and history are not disrupted each time a print ends.
 
 **Print file (CC2):** a select listing the G-code files in the printer's local storage, read over MQTT (method 1044) every ten minutes and on the **Refresh File List** button. Choosing a file does not start it: press **Print Selected File**, which prints from the tray chosen in **Print Tray** (Automatic or A1-A4, Canvas printers only) with bed leveling on, as in the slicer - or pass the select's state to `start_print` as `filename` to skip leveling.
 
@@ -356,10 +386,11 @@ Includes a blueprint for mobile notifications. [Import it here.](https://my.home
 Compatible with
 [Spoolman Home Assistant](https://github.com/Disane87/spoolman-homeassistant).
 Some approaches are available depending on your printer and
-firmware: automated per-slot tracking for CC2 via the gcode capture
-proxy, live extrusion tracking for CC1 with OpenCentauri firmware,
-or a filename-template workaround for CC1 on stock firmware. See
-[SPOOLMAN.md](SPOOLMAN.md) for setup and example automations.
+firmware: automated per-slot tracking for the CC2 and the CC1 from
+the G-code each printer serves back (or from the gcode capture
+proxy), live extrusion tracking for CC1 with OpenCentauri firmware,
+or a filename-template workaround for a CC1 whose G-code cannot be
+read. See [SPOOLMAN.md](SPOOLMAN.md) for setup and example automations.
 
 ---
 

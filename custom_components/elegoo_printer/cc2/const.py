@@ -71,6 +71,14 @@ CC2_CMD_SET_PRINT_SPEED = 1031
 CC2_CMD_PRINT_TASK_LIST = 1036
 CC2_CMD_PRINT_TASK_DETAIL = 1037
 CC2_CMD_DELETE_PRINT_TASK = 1038
+# How a print in the task list (1036) ended, by its task_status. Elegoo's own
+# printer web UI (the ElegooLink page ElegooSlicer ships) labels 1 "Complete"
+# and both 2 and 3 "Cancel"; 0 is "Other", 4 and 5 are printing and paused.
+# Measured on fw 02.01.01.13: 1 for a completed print, 2 for one stopped from
+# the screen. Either cancel value is a print that did not complete, so it is
+# read up to the layer it reached. Any other value is logged rather than
+# guessed, and the print's usage stays empty, so nothing is deducted for it.
+CC2_TASK_STATUS_RESULTS = {1: "complete", 2: "stopped", 3: "stopped"}
 CC2_CMD_VIDEO_STREAM = 1042
 CC2_CMD_SET_VIDEO_STREAM = CC2_CMD_VIDEO_STREAM  # Alias for backwards compatibility
 CC2_CMD_UPDATE_PRINTER_NAME = 1043
@@ -112,6 +120,9 @@ CC2_ERROR_MD5_FAILED = 9004
 CC2_REG_OK = "ok"
 CC2_REG_FAIL = "fail"
 CC2_REG_TOO_MANY_CLIENTS = "too many clients"
+# The printer still holds this client's session from a connection that dropped;
+# it lets go after a while, and a later attempt registers again.
+CC2_REG_ALREADY_REGISTERED = "already registered"
 
 # Machine status codes (different from SDCP)
 CC2_STATUS_INITIALIZING = 0
