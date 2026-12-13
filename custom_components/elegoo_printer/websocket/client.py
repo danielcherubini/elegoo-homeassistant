@@ -522,11 +522,45 @@ class ElegooPrinterClient(SdcpPrinterClient):
         printer_status = PrinterStatus.from_json(
             json.dumps(data), self.printer.printer_type
         )
+        self._invalidate_task_detail_on_status_change(
+            self.printer_data.status, printer_status
+        )
         self.printer_data.status = printer_status
         self._maybe_fetch_gcode_filament(
             printer_status.print_info.filename,
             printer_status.print_info.task_id,
         )
+
+    def _invalidate_task_detail_on_status_change(
+        self, previous: PrinterStatus, current: PrinterStatus
+    ) -> None:
+        """
+        Drop the cached detail of the running task when its print status changes.
+
+        Task detail (Cmd 321) is the only place an SDCP FDM printer reports
+        *why* a job paused or failed (``ErrorStatusReason``, e.g. filament
+        runout), but ``get_printer_task_detail`` serves the cached copy once
+        a task has been fetched, so the reason captured at job start was
+        never refreshed. Elegoo's own web UI re-requests task detail when
+        the print status changes to paused; doing the same on every status
+        change for the same task keeps the reason current (it also clears
+        again after a resume). Resetting the entry to ``None`` keeps the key
+        in ``print_history`` and makes the next poll fetch fresh detail.
+        """
+        task_id = current.print_info.task_id
+        if (
+            task_id
+            and task_id == previous.print_info.task_id
+            and current.print_info.status != previous.print_info.status
+            and self.printer_data.print_history.get(task_id) is not None
+        ):
+            self.logger.debug(
+                "Print status of task %s changed %s -> %s; refreshing task detail",
+                task_id,
+                previous.print_info.status,
+                current.print_info.status,
+            )
+            self.printer_data.print_history[task_id] = None
 
     def _maybe_fetch_gcode_filament(
         self, filename: str | None, task_id: str | None
