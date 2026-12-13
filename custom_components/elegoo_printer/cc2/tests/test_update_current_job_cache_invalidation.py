@@ -18,7 +18,7 @@ def _client_with_proxy() -> ElegooCC2Client:
         printer_ip="192.0.2.1",
         serial_number="TESTSN",
         printer=printer,
-        gcode_proxy=proxy,
+        gcode_source=proxy,
     )
 
 

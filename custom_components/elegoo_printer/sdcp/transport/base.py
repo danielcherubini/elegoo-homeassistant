@@ -79,7 +79,7 @@ class SdcpPrinterClient:
         self,
         logger: Any,
         printer: Printer,
-        gcode_proxy: Any | None = None,
+        gcode_source: Any | None = None,
     ) -> None:
         """
         Initialize the shared SDCP state block.
@@ -87,14 +87,15 @@ class SdcpPrinterClient:
         Arguments:
             logger: The logger to use.
             printer: The Printer this client talks to.
-            gcode_proxy: Optional proxy client for per-slot filament data
-                (owned here as the per-transport ``_gcode_proxy``).
+            gcode_source: Optional source of per-slot filament data: the gcode
+                proxy client or a printer G-code downloader (owned here as the
+                per-transport ``_gcode_source``).
 
         """
         self.logger = logger
         self.printer = printer
         self.printer_data = PrinterData(printer=printer)
-        self._gcode_proxy = gcode_proxy
+        self._gcode_source = gcode_source
         self._is_connected: bool = False
         self._listener_task: asyncio.Task | None = None
         self._background_tasks: set[asyncio.Task] = set()

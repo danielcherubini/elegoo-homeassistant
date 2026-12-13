@@ -23,6 +23,7 @@ from .definitions import (
     ElegooPrinterSensorEntityDescription,
 )
 from .entity import ElegooPrinterEntity
+from .gcode import printer_download_enabled
 from .sdcp.models.enums import PrinterType, ProtocolVersion
 
 if TYPE_CHECKING:
@@ -75,14 +76,16 @@ async def async_setup_entry(
         if protocol_version == ProtocolVersion.CC2:
             sensors.extend(PRINTER_STATUS_CC2_GCODE_FILAMENT)
 
-        # Per-slot filament usage from the gcode capture proxy — any FDM
-        # printer with a proxy configured (CC2 fetches over MQTT status,
-        # CC1 over the SDCP WebSocket client)
+        # Per-slot filament usage (A1-A4): from the gcode capture proxy when
+        # its URL is set, otherwise read from the printer's own copy of the
+        # G-code (CC2 over /download, SDCP/WebSocket printers over /local/).
         config = {
             **(entry.data or {}),
             **(entry.options or {}),
         }
-        if config.get(CONF_GCODE_PROXY_URL):
+        if config.get(CONF_GCODE_PROXY_URL) or printer_download_enabled(
+            printer, config
+        ):
             sensors.extend(PRINTER_STATUS_GCODE_PROXY_FILAMENT)
 
         # Current extrusion

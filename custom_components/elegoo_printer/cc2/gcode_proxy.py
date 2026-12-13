@@ -34,22 +34,32 @@ class GCodeProxyClient:
         self._base_url = base_url.rstrip("/")
         self._session = session
 
-    async def fetch_filament_data(self, filename: str) -> dict[str, Any] | None:
+    async def fetch_filament_data(
+        self,
+        filename: str,
+        *,
+        stopped_at_layer: int | None = None,  # noqa: ARG002
+    ) -> dict[str, Any] | None:
         """
         Fetch filament metadata for a given filename.
 
         Args:
-            filename: The G-code filename to query filament data for.
+            filename: The G-code filename to query filament data for. A
+                storage path (SDCP status reports ``/local/<name>``) is reduced
+                to the bare name the proxy archived the upload under.
+            stopped_at_layer: Not used: the proxy reports the slicer's figures
+                for the whole print.
 
         Returns:
             The parsed JSON dict on success, or None on any error.
 
         """
         url = f"{self._base_url}/api/filament"
+        query_name = filename.rsplit("/", 1)[-1]
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
                 async with self._session.get(
-                    url, params={"filename": filename}
+                    url, params={"filename": query_name}
                 ) as resp:
                     if resp.status != HTTPStatus.OK:
                         logger.debug(

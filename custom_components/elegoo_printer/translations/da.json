@@ -29,11 +29,13 @@
           "ip_address": "Printer IP-adresse",
           "cc2_access_code": "Adgangskode (valgfrit)",
           "gcode_proxy_url": "GCode proxy-URL (valgfrit)",
+          "gcode_printer_download": "Download G-code fra printeren",
           "proxy_host": "Proxy vært (valgfrit)",
           "allow_printer_offline": "Printeren er ofte slukket"
         },
         "data_description": {
           "gcode_proxy_url": "Basis-URL for elegoo-printer-proxy (vært, vært:port eller http(s)-URL; http bruges hvis du udelader skemaet). Lad det stå tomt for at deaktivere.",
+          "gcode_printer_download": "Udfylder filamentsensorerne per slot ved at læse hver udskrifts G-code fra printeren, når udskriften er slut. Printeren sender hele filen. Ignoreres, når en GCode proxy-URL er angivet.",
           "proxy_host": "Vært for en fremadvendt proxy at forbinde igennem (IP eller hostname). Lad stå tomt for at forbinde direkte til printeren. Når den er angivet, rutes MQTT-styring, g-code-oploadsninger og kameraet gennem proxyen.",
           "allow_printer_offline": "Gennemfør opsætningen, selv når printeren ikke kan nås. Alle enheder forbliver \"Unavailable\" (utilgængelige), indtil den tændes, i stedet for at integrationen rapporterer en mislykket opsætning. Bemærk: en forkert IP-adresse eller en utilgængelig printer ligner derefter præcis en slukket printer."
         }
@@ -63,6 +65,7 @@
           "proxy_enabled": "Aktiver proxyserveren",
           "has_canvas": "Canvas/AMS installeret",
           "gcode_proxy_url": "GCode proxy-URL (valgfrit)",
+          "gcode_printer_download": "Download G-code fra printeren",
           "external_ip": "Ekstern adresse (valgfrit, til avancerede netværksopsætninger)",
           "allow_printer_offline": "Printeren er ofte slukket"
         },
@@ -70,6 +73,7 @@
           "proxy_enabled": "Dirigerer printerkommandoer og kamerastrømmen gennem en enkelt forbindelse i Home Assistant, og omgår printerens begrænsning på samtidige forbindelser.",
           "has_canvas": "Aktiverer filament-entiteter per slot for en tilsluttet Canvas (AMS) multi-materiale enhed.",
           "gcode_proxy_url": "Basis-URL for elegoo-printer-proxy (vært, vært:port eller http(s)-URL. HTTP bruges hvis du udelader skemaet). Lad det stå tomt for at deaktivere.",
+          "gcode_printer_download": "Udfylder filamentsensorerne per slot ved at læse starten og slutningen af hver udskrifts G-code fra printeren, når udskriften er slut. En udskrift, der stopper tidligt, læses i sin helhed. Ignoreres, når en GCode proxy-URL er angivet.",
           "external_ip": "Bruges kun af den indbyggede proxyserver: den adresse andre enheder skal bruge for at nå den. Lad stå tomt for automatisk detektion af Home Assistants adresse. Til Kubernetes/Docker eller reverse-proxy opsætninger. Portene 3030 og 3031 tilføjes automatisk.",
           "allow_printer_offline": "Gennemfør opsætningen, selv når printeren ikke kan nås. Alle enheder forbliver \"Unavailable\" (utilgængelige), indtil den tændes, i stedet for at integrationen rapporterer en mislykket opsætning. Bemærk: en forkert IP-adresse eller en utilgængelig printer ligner derefter præcis en slukket printer."
         }

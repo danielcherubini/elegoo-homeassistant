@@ -67,6 +67,7 @@ from .const import (
 )
 from .coordinator import ElegooDataUpdateCoordinator
 from .data import ElegooPrinterData
+from .gcode.store import PrintJobStore
 from .sdcp.exceptions import (
     PRINT_TRANSPORT_ERRORS,
     ElegooPrinterConnectionError,
@@ -1716,11 +1717,11 @@ async def async_unload_entry(
 
 
 async def async_remove_entry(
-    hass: HomeAssistant,  # noqa: ARG001
+    hass: HomeAssistant,
     entry: ElegooPrinterConfigEntry,
 ) -> None:
     """
-    Forget a video release parked for a config entry that is being removed.
+    Forget a removed printer's saved print job and parked video release.
 
     A camera entity that could not release the shared printer video (a foreign
     viewer was holding it) hands the debt to the next camera entity of the same
@@ -1730,15 +1731,14 @@ async def async_remove_entry(
     running teardown retry: a retry that has already exhausted its attempts is
     gone by the time core drops the entry, so nothing else would ever notice.
 
-    Removal is terminal, so this forgets and parks nothing. It is deliberately
-    the only thing it does — the client is already disconnected and the MQTT
-    broker stopped by ``async_unload_entry``, which core always runs first.
+    Removal is terminal, so this forgets and parks nothing — the client is
+    already disconnected and the MQTT broker stopped by ``async_unload_entry``,
+    which core always runs first.
 
-    ``hass`` is part of the hook's signature but unused; the registry is keyed by
-    entry id alone.
+    The printer's saved print job (kept across restarts) goes with it.
 
     Arguments:
-        hass: The Home Assistant instance (unused).
+        hass: The Home Assistant instance.
         entry: The config entry being removed.
 
     """
@@ -1748,6 +1748,7 @@ async def async_remove_entry(
     from .camera import forget_pending_video_release  # noqa: PLC0415
 
     forget_pending_video_release(entry.entry_id)
+    await PrintJobStore.async_remove_entry(hass, entry.entry_id)
 
 
 async def async_reload_entry(

@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import StateType
 
     from .sdcp.models.ams import AMSTray
-    from .sdcp.models.printer import PrinterData
+    from .sdcp.models.printer import FileFilamentData, PrinterData
     from .websocket.client import ElegooPrinterClient
 
 from .const import LOGGER
@@ -220,14 +220,19 @@ def _get_slot_name(printer_data: PrinterData, index: int) -> str | None:
     if tray and tray.filament_name:
         return tray.filament_name
     if printer_data.gcode_filament_data:
-        data = printer_data.gcode_filament_data
-        if index < len(data.filament_names):
-            return data.filament_names[index]
-        for entry in data.color_map:
-            if entry.get("t") == index:
-                name = entry.get("name")
-                if name:
-                    return name
+        return _get_gcode_slot_name(printer_data.gcode_filament_data, index)
+    return None
+
+
+def _get_gcode_slot_name(data: FileFilamentData, index: int) -> str | None:
+    """Get the slicer's filament name for a slot, from the G-code."""
+    if index < len(data.filament_names):
+        return data.filament_names[index]
+    for entry in data.color_map:
+        if entry.get("t") == index:
+            name = entry.get("name")
+            if name:
+                return name
     return None
 
 
@@ -1295,6 +1300,43 @@ def _get_total_filament_used_attributes(printer_data: PrinterData) -> dict:
     return attrs
 
 
+def _get_slot_job_attributes(printer_data: PrinterData, index: int) -> dict:
+    """
+    Name the print job a slot's grams belong to, and what they stand for.
+
+    The data stays on the sensors after the print ends, until the next one
+    starts, so an automation keys on ``task_id`` to deduct each print once.
+    ``usage`` says whether the grams are what the print used: the whole print
+    (``whole_print``), an estimate up to ``stopped_at_layer`` for a print that
+    stopped early (``until_stop``, with the slicer's figure in
+    ``planned_grams``), or only the slicer's plan (``planned``). It is empty
+    while the print runs.
+
+    ``filament_name`` is the slicer's name for the filament these grams
+    belong to. The grams follow the G-code's filament order, and the printers
+    do not report which tray each filament was printed from, so on a print
+    sent to other trays the name sensor (the spool loaded in the tray) can
+    describe a different filament; this one always matches the grams.
+    """
+    if not printer_data or not printer_data.gcode_filament_data:
+        return {}
+    data = printer_data.gcode_filament_data
+    attrs: dict[str, Any] = {}
+    if data.task_id:
+        attrs["task_id"] = data.task_id
+    if data.filename:
+        attrs["filename"] = data.filename
+    attrs["print_result"] = data.print_result
+    attrs["usage"] = data.usage
+    if data.stopped_at_layer is not None:
+        attrs["stopped_at_layer"] = data.stopped_at_layer
+    if index < len(data.planned_per_slot_grams):
+        attrs["planned_grams"] = data.planned_per_slot_grams[index]
+    if name := _get_gcode_slot_name(data, index):
+        attrs["filament_name"] = name
+    return attrs
+
+
 def _get_total_filament_cost(printer_data: PrinterData) -> float | None:
     """Get total filament cost from proxy data."""
     if not printer_data or not printer_data.gcode_filament_data:
@@ -1346,6 +1388,11 @@ PRINTER_STATUS_GCODE_PROXY_FILAMENT: tuple[
             native_unit_of_measurement="g",
             suggested_display_precision=2,
             value_fn=(lambda pd, _i=i: _get_slot_grams(pd, _i)),
+            extra_attributes=(
+                lambda entity, _i=i: _get_slot_job_attributes(
+                    entity.coordinator.data, _i
+                )
+            ),
         )
         for i in range(4)
     ),
