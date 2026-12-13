@@ -417,7 +417,11 @@ class ElegooErrorStatusReason(Enum):
         DISCONNECT_APP: The controlling application disconnected during the print.
         NOZZLE_TEMP_SENSOR_OFFLINE: The nozzle thermistor is offline or disconnected.
         BED_TEMP_SENSOR_OFFLINE: The bed thermistor is offline or disconnected.
-        FILAMENT_ABOUT_TO_RUNOUT: The filament is about to runout but hasn't
+        FILAMENT_ABOUT_TO_RUNOUT: The filament runout sensor tripped. Despite
+            the name, this is the code a Centauri Carbon (fw 1.4.49) reports
+            in task detail for an actual runout pause: the end of the
+            filament has passed the sensor and the printer paused before it
+            reached the extruder.
 
     Example:
         >>> ElegooErrorStatusReason(0)
