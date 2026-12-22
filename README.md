@@ -392,6 +392,12 @@ proxy), live extrusion tracking for CC1 with OpenCentauri firmware,
 or a filename-template workaround for a CC1 whose G-code cannot be
 read. See [SPOOLMAN.md](SPOOLMAN.md) for setup and example automations.
 
+## 🧊 3D Print Preview (resin)
+[Lexos 3D Viewer](https://github.com/Molier/lexos-3d-viewer) is a separate
+integration and card that shows a resin print in 3D up to the current layer,
+with supports that can be faded or hidden. It reads `.goo` and unencrypted
+`.ctb` files from the printer and uses the sensors of this integration.
+
 ---
 
 ## ❤️ Contributing
