@@ -116,6 +116,59 @@ async def test_refresh_succeeds_again_flips_interval_back_to_2s(
     assert coordinator.update_interval == timedelta(seconds=2)
 
 
+async def test_one_failed_poll_is_retried_before_going_offline(
+    hass: MagicMock,
+    entry: SimpleNamespace,
+) -> None:
+    """A single missed answer keeps an online printer available."""
+    api = entry.runtime_data.api
+    api.async_get_firmware_update_info.return_value = None
+    api.async_get_printer_data.return_value = PrinterData()
+    coordinator = _make_coordinator(hass, entry)
+    await coordinator.async_refresh()
+
+    recovered = PrinterData()
+    api.async_get_printer_data.side_effect = [
+        ElegooPrinterConnectionError("slow answer"),
+        recovered,
+    ]
+    api.reconnect.return_value = True
+    await coordinator.async_refresh()
+
+    assert coordinator.data is recovered
+    assert coordinator.online is True
+    assert coordinator.last_update_success is True
+    assert coordinator.update_interval == timedelta(seconds=2)
+    api.reconnect.assert_awaited_once()
+
+
+async def test_second_failed_poll_goes_offline_without_more_attempts(
+    hass: MagicMock,
+    entry: SimpleNamespace,
+) -> None:
+    """A real outage is reported after two polls and one reconnect."""
+    api = entry.runtime_data.api
+    api.async_get_firmware_update_info.return_value = None
+    api.async_get_printer_data.return_value = PrinterData()
+    coordinator = _make_coordinator(hass, entry)
+    await coordinator.async_refresh()
+
+    api.async_get_printer_data.reset_mock()
+    api.async_get_printer_data.side_effect = ElegooPrinterConnectionError("down")
+    api.reconnect.return_value = True
+    await coordinator.async_refresh()
+
+    assert coordinator.online is False
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.update_interval == timedelta(seconds=30)
+    assert api.async_get_printer_data.await_count == 2
+    api.reconnect.assert_awaited_once()
+
+    # Already offline: the 30 s cadence polls once per interval.
+    await coordinator.async_refresh()
+    assert api.async_get_printer_data.await_count == 3
+
+
 async def test_has_canvas_rate_limits_canvas_check_even_on_failure(
     hass: MagicMock,
     entry: SimpleNamespace,
