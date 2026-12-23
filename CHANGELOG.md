@@ -35,6 +35,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Cameras are no longer blocked when the printer reports a missing or zero video stream capacity; positive stream limits are still enforced.
 - One missed answer no longer makes every entity unavailable for 30 seconds. When a poll fails, the integration reconnects and now polls once more before it reports the printer as offline.
 - The **Error Status Reason** sensor on the Centauri Carbon now changes during a print, so a filament runout shows up while the printer sits paused (a Centauri Carbon reports it as `filament_about_to_runout` — that is the code it sends when the runout sensor pauses the print, confirmed on firmware 1.4.49), instead of staying `ok` for the whole job. The job details the reason comes from were fetched once when a print started and then served from cache; they are now fetched again whenever the print status of the running job changes (as Elegoo's own web UI does when a print pauses), so the reason also clears again after you reload the spool and resume. This makes the existing sensor usable as a runout trigger for automations (originally requested in #75).
 - The Centauri Carbon 2's access code no longer appears in debug logs. The printer's configuration was logged in full at debug level when the integration connected, and debug logs are what gets pasted into bug reports; the code is now shown as `**REDACTED**`.
