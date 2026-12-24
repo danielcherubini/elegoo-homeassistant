@@ -36,6 +36,7 @@ from custom_components.elegoo_printer.camera import (
     ElegooStreamCamera,
     ElegooVideoStreamLifecycle,
 )
+from custom_components.elegoo_printer.cc2.models import CC2StatusMapper
 from custom_components.elegoo_printer.definitions import PRINTER_MJPEG_CAMERAS
 from custom_components.elegoo_printer.sdcp.models.enums import ElegooVideoStatus
 
@@ -301,6 +302,59 @@ async def _cancel(task) -> None:
 
 class TestVideoLifecycleMixin:
     """Shared ref-counted lifecycle behaviour."""
+
+    @pytest.mark.parametrize(
+        ("connected", "limit", "expected"),
+        [
+            (0, None, False),
+            (1, None, False),
+            (0, 0, False),
+            (1, 0, False),
+            (0, 2, False),
+            (1, 2, False),
+            (2, 2, True),
+            (3, 2, True),
+        ],
+    )
+    def test_capacity_requires_known_positive_limit(
+        self, connected: int, limit: int | None, expected: bool
+    ) -> None:
+        """Unknown capacity must not block video; known limits still apply."""
+        client, _ = _make_client(connected_streams=connected)
+        client.printer_data.attributes.max_video_stream_allowed = limit
+        subject = _VideoLifecycleSubject(client)
+        assert subject._is_over_capacity() is expected
+
+    def test_capacity_attribute_missing(self) -> None:
+        """A printer omitting its limit can still be asked for a video stream."""
+        client, _ = _make_client()
+        del client.printer_data.attributes.max_video_stream_allowed
+        subject = _VideoLifecycleSubject(client)
+        assert subject._is_over_capacity() is False
+
+    @pytest.mark.parametrize(
+        ("payload", "limit", "expected"),
+        [
+            ({"video_connections": 1}, 0, False),
+            ({"video_connections": 1, "max_video_connections": None}, None, False),
+            ({"video_connections": 1, "max_video_connections": 0}, 0, False),
+            ({"video_connections": 0, "max_video_connections": 1}, 1, False),
+            ({"video_connections": 1, "max_video_connections": 1}, 1, True),
+            ({"video_connections": 1, "max_video_connections": 2}, 2, False),
+            ({"video_connections": 2, "max_video_connections": 2}, 2, True),
+            ({"video_connections": 3, "max_video_connections": 2}, 2, True),
+        ],
+    )
+    def test_cc2_mapped_capacity(
+        self, payload: dict[str, int | None], limit: int | None, expected: bool
+    ) -> None:
+        """Only an advertised positive CC2 stream limit may block video."""
+        client, _ = _make_client()
+        attrs = CC2StatusMapper.map_attributes(payload)
+        client.printer_data.attributes = attrs
+        subject = _VideoLifecycleSubject(client)
+        assert attrs.max_video_stream_allowed == limit
+        assert subject._is_over_capacity() is expected
 
     def test_initial_state_disabled(self) -> None:
         """Stream starts disabled with zero viewers."""
