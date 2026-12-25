@@ -77,6 +77,18 @@
           "external_ip": "Wordt alleen gebruikt door de ingebouwde proxyserver: het adres dat andere apparaten moeten gebruiken om deze te bereiken. Laat leeg om het adres van Home Assistant automatisch te detecteren. Voor Kubernetes/Docker of reverse-proxy opstellingen. Poorten 3030 en 3031 worden automatisch toegevoegd.",
           "allow_printer_offline": "Voltooi de installatie ook als de printer niet bereikbaar is. Alle entiteiten blijven \"Unavailable\" (niet beschikbaar) tot hij wordt ingeschakeld, in plaats van dat de integratie een mislukte installatie meldt. Let op: een verkeerd IP-adres of een onbereikbare printer lijkt dan exact op een uitgeschakelde printer."
         }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached."
+        }
       }
     }
   },
@@ -143,6 +155,13 @@
         "description": "Het serienummer kon niet via de proxy worden gelezen.\n\nVoer het handmatig in — het staat op het label onder de printer en op de printer zelf bij Instellingen → Netwerk.",
         "data": {
           "serial": "Serienummer"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera"
         }
       }
     },

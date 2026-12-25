@@ -77,6 +77,18 @@
           "external_ip": "内蔵プロキシサーバーのみが使用: 他のデバイスがアクセスするために使用するアドレス。Home Assistant のアドレスを自動検出するには空白のままにしてください。Kubernetes/Docker またはリバースプロキシ環境用。ポート 3030 および 3031 が自動的に追加されます。",
           "allow_printer_offline": "プリンターに到達できない場合でもセットアップを完了します。統合がセットアップ失敗を報告する代わりに、電源が入るまで全てのエンティティは \"Unavailable\"（利用不可）のままです。注意：IP アドレスの誤りや到達不能なプリンターも、電源が切れたプリンターと区別できなくなります。"
         }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached."
+        }
       }
     }
   },
@@ -143,6 +155,13 @@
         "description": "プロキシ経由でシリアル番号を読み取ることができませんでした。\n\n手動で入力してください — プリンター下のラベルと、プリンター自体の「設定 → ネットワーク」に表示されています。",
         "data": {
           "serial": "シリアル番号"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera"
         }
       }
     },

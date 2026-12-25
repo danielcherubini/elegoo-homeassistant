@@ -67,7 +67,7 @@ Older networked models typically use MQTT. These are supported in **Beta**, mean
 
 * **Saturn Range** (e.g., Saturn 2, 3 Ultra)
 * **Mars Range** (e.g., Mars 3, 4 Ultra)
-* **Jupiter and Jupiter SE** (the original 6K models — this does **not** cover the [Jupiter 2](#-not-supported-yet), which is a different machine)
+* **Jupiter and Jupiter SE** (the original 6K models; the Jupiter 2 is a different machine — see [Jupiter 2](#-jupiter-2-elegoo5-http))
 
 **Known Limitations for MQTT:**
 * `Begin Time`, `End Time`, and `Cover Image` sensors will show "Unknown."
@@ -189,34 +189,44 @@ A few things to expect:
 
 See [CC2 Protocol Documentation](docs/CC2_PROTOCOL.md) for technical details.
 
-### ❌ Not supported (yet)
+### 🆕 Jupiter 2 (Elegoo5 HTTP)
 
-**Elegoo Jupiter 2.** This integration cannot connect to the Jupiter 2, and
-earlier versions of this page listed the "Jupiter Range" as supported, which
-wrongly implied it was. That entry now names the original Jupiter and Jupiter SE
-only — those use the documented older protocol, though note the Beta caveat above.
-If you bought a Jupiter 2 expecting support from what this page said, that was our
-error, not yours.
+The **Elegoo Jupiter 2** is a resin MSLA printer that speaks a plain HTTP/JSON
+LAN API on port 8080 (the "Elegoo5" protocol, reverse-engineered from the Lychee
+Slicer's `WifiElegoo5Printer` driver). It does **not** use SDCP, MQTT, or the
+Chitu controller board — the Jupiter 2 runs Elegoo's own silicon with a Linux
+userland and an HTTP server.
 
-The reason is not that we have not got round to it — it is that **nobody knows how
-the Jupiter 2 talks on the network.** Every Elegoo resin printer anyone has ever
-integrated (Mars, Saturn, the original Jupiter) uses a controller board whose
-protocol is published and unencrypted. The Jupiter 2 does not appear to use that
-board: it carries Elegoo's own silicon rather than the previous model's, it is the
-only Elegoo resin printer that no third-party project has ever communicated with,
-and Elegoo's own network SDK lists no resin printer at all.
+**Supported Models:**
+* **Elegoo Jupiter 2** (the 2023+ model, *not* the original Jupiter or Jupiter SE)
 
-It does accept prints over the local network — Elegoo documents that, and its
-slicer does it — but the protocol it uses to do so has never been captured or
-published, by us or by anyone else.
+**What works:**
+* Live status polling (machine state, print state, layers, elapsed/remaining time, filename)
+* Resin temperature sensors (vat temp, target temp, heater state — with °C/°F conversion)
+* Live camera (RTSP stream via the printer's `/api/printer/livecamera` endpoint)
+* File upload to the printer's local storage (`jupiter2_upload` service)
+* Print history with thumbnails (`/api/history`)
+* File listing (port 80 fallback when `/api/files` is unavailable)
+* File deletion (`/api/delete`)
 
-**What would change this:** a network capture from a Jupiter 2 owner. If you have
-one and are willing to record the traffic between your printer and your router
-while a print is sent to it, please comment on
-[#452](https://github.com/danielcherubini/elegoo-homeassistant/issues/452) — that
-single capture is the thing standing between this printer being supported and not.
-Until then, please don't open a new issue for it: the answer will be the same, and
-the one above is where the progress will appear.
+**Known limitations:**
+* **Print start / pause / stop crash the HTTP server** on firmware 01.00.02.25 (verified twice — the server disconnects and requires a reboot). Use the printer's touchscreen to start prints; the API is reliable for status, camera, upload, and history only. This may be fixed in a future firmware update.
+* No light control via local network (cloud-only through the Elegoo Matrix app; the `http::LightHandler` exists in the firmware binary but is not registered on the HTTP router)
+* No broadcast discovery — enter the printer's IP manually (Settings → Network → Device Info)
+* Wi-Fi only; no USB or Ethernet
+* Single-client binding — only one authenticated client at a time (Lychee, SatelLite, or this integration). If another app holds the binding, login fails with "IP already bound by \<ip\>". Status polling works without auth.
+
+**Setup:**
+1. On your printer: **Settings → Network** — note the IP address shown under Device Info
+2. In Home Assistant: **Settings → Devices & Services → Add Integration → Elegoo Printer**
+3. Choose "Enter IP manually" and type the printer's IP
+4. The integration will probe the printer over HTTP and walk you through the options
+
+**Network Requirements:**
+- Printer and Home Assistant must be on the same network/subnet
+- Port 8080 (HTTP) must be accessible between HA and printer
+
+Protocol details are documented in [docs/research/elegoo-jupiter-2-connectivity.md](docs/research/elegoo-jupiter-2-connectivity.md).
 
 ---
 

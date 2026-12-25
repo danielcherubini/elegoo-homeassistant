@@ -57,6 +57,18 @@
           "allow_printer_offline": "Set up even when the printer can't be reached. All entities stay \"Unavailable\" until it is powered on, instead of the integration reporting a failed setup. Note: a wrong IP address or unreachable printer then looks the same as a switched-off one."
         }
       },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached. All entities stay \"Unavailable\" until it is powered on, instead of the integration reporting a failed setup."
+        }
+      },
       "websocket_options": {
         "title": "{printer_model} Options",
         "description": "Configure your {printer_model} printer settings.",
@@ -143,6 +155,13 @@
         "description": "The serial number could not be read through the proxy.\n\nEnter it manually — it is shown on the label under the printer, and on the printer itself at Settings → Network.",
         "data": {
           "serial": "Serial Number"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera"
         }
       }
     },

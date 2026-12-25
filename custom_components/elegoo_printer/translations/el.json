@@ -77,6 +77,18 @@
           "external_ip": "Χρησιμοποιείται μόνο από τον ενσωματωμένο διακομιστή proxy: η διεύθυνση που πρέπει να χρησιμοποιούν άλλες συσκευές για να τον προσεγγίσουν. Αφήστε κενό για αυτόματη ανίχνευση της διεύθυνσης Home Assistant. Για ρυθμίσεις Kubernetes/Docker ή αντίστροφου proxy. Οι θύρες 3030 και 3031 προστίθενται αυτόματα.",
           "allow_printer_offline": "Ολοκλήρωση της ρύθμισης ακόμα και όταν ο εκτυπωτής δεν είναι προσβάσιμος. Όλες οι οντότητες παραμένουν \"Unavailable\" (μη διαθέσιμες) μέχρι να ανάψει, αντί η ενοποίηση να αναφέρει αποτυχημένη ρύθμιση. Σημείωση: μια λανθασμένη διεύθυνση IP ή ένας μη προσβάσιμος εκτυπωτής μοιάζουν τότε ακριβώς με έναν σβηστό."
         }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached."
+        }
       }
     }
   },
@@ -143,6 +155,13 @@
         "description": "Δεν ήταν δυνατή η ανάγνωση του αριθμού σειράς μέσω του proxy.\n\nΕισάγετέ τον χειροκίνητα — εμφανίζεται στην ετικέτα κάτω από τον τυπωτή και στον ίδιο τον τυπωτή στις Ρυθμίσεις → Δίκτυο.",
         "data": {
           "serial": "Αριθμός Σειράς"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera"
         }
       }
     },

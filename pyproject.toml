@@ -66,6 +66,7 @@ max-complexity = 25
 "custom_components/elegoo_printer/websocket/tests/*.py" = ["S101", "SLF001", "PLR2004"]
 "custom_components/elegoo_printer/tests/*.py" = ["S101", "D102", "D103", "ANN001", "ANN201", "ANN202", "PLR2004", "SLF001", "D403", "ARG002"]
 "custom_components/elegoo_printer/cc2/tests/*.py" = ["S101", "SLF001", "PLC0415"]
+"custom_components/elegoo_printer/jupiter2/tests/*.py" = ["S101", "SLF001", "PLC0415", "ANN001", "ANN201", "ANN202", "ANN002", "ANN003", "ANN204", "PLR2004", "ARG001", "ARG005", "PTH108", "D102", "RET505", "F841", "TRY003", "EM101", "RUF059"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

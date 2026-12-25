@@ -20,13 +20,13 @@ update_ip:
 start_print:
   name: Start Print
   description: >-
-    Start a G-code file that is already in the printer's local storage.
-    Centauri Carbon 2 only. The response reports whether the printer accepted
-    the job (error_code 1009 means it is busy).
+    Start a file that is already in the printer's local storage.
+    Centauri Carbon 2 and Jupiter 2. For CC2, the response reports whether the
+    printer accepted the job (error_code 1009 means it is busy).
   fields:
     entry_id:
       name: Config Entry
-      description: The Centauri Carbon 2 to print on.
+      description: The printer to print on.
       required: true
       selector:
         config_entry:
@@ -122,6 +122,42 @@ upload_gcode:
       selector:
         boolean:
 
+
+jupiter2_upload:
+  name: Upload File to Jupiter 2
+  description: >-
+    Upload a file from this device to a Jupiter 2 printer's local storage, and
+    optionally start printing it. Jupiter 2 only. The file keeps its name;
+    an existing file of the same name is replaced.
+  fields:
+    entry_id:
+      name: Config Entry
+      description: The Jupiter 2 to upload to.
+      required: true
+      selector:
+        config_entry:
+          integration: elegoo_printer
+    file_path:
+      name: File path
+      description: "Absolute path to the file on this device (Example: /home/user/prints/model.ctb)."
+      example: "/home/user/prints/model.ctb"
+      required: true
+      selector:
+        text:
+    filename:
+      name: File name on printer
+      description: "Name to use on the printer (defaults to the file's basename)."
+      example: "model.ctb"
+      required: false
+      selector:
+        text:
+    start:
+      name: Start printing
+      description: Start the print as soon as the upload is complete.
+      required: false
+      default: false
+      selector:
+        boolean:
 
 cleanup_files:
   name: Clean up printer files

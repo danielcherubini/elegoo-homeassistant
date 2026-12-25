@@ -77,6 +77,18 @@
           "external_ip": "仅由内置代理服务器使用：其他设备访问它时应使用的地址。留空以自动检测 Home Assistant 的地址。用于 Kubernetes/Docker 或反向代理设置。端口 3030 和 3031 会自动添加。",
           "allow_printer_offline": "即使无法访问打印机也完成设置。所有实体将保持 \"Unavailable\"（不可用），直到打印机通电，而不是由集成报告设置失败。注意：填错的 IP 地址或无法访问的打印机，看起来与已关机的打印机完全相同。"
         }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached."
+        }
       }
     }
   },
@@ -143,6 +155,13 @@
         "description": "无法通过代理读取序列号。\n\n请手动输入 — 它显示在打印机下方的标签上，以及打印机本身的 设置 → 网络 中。",
         "data": {
           "serial": "序列号"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera"
         }
       }
     },

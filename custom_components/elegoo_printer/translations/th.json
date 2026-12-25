@@ -77,6 +77,18 @@
           "external_ip": "ใช้เฉพาะโดยเซิร์ฟเวอร์พร็อกซีในตัว: ที่อยู่ที่อุปกรณ์อื่นควรใช้เพื่อเข้าถึง ปล่อยว่างเพื่อตรวจจับที่อยู่ Home Assistant โดยอัตโนมัติ สำหรับการตั้งค่า Kubernetes/Docker หรือ reverse proxy พอร์ต 3030 และ 3031 จะถูกเพิ่มโดยอัตโนมัติ",
           "allow_printer_offline": "ตั้งค่าให้เสร็จแม้จะเข้าถึงเครื่องพิมพ์ไม่ได้ เอนทิตีทั้งหมดจะคงสถานะ \"Unavailable\" (ไม่พร้อมใช้งาน) จนกว่าจะเปิดเครื่อง แทนที่ integration จะรายงานว่าการตั้งค่าล้มเหลว หมายเหตุ: IP address ที่ผิดหรือเครื่องพิมพ์ที่เข้าถึงไม่ได้ จะดูเหมือนเครื่องพิมพ์ที่ถูกปิดอยู่พอดี"
         }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached."
+        }
       }
     }
   },
@@ -143,6 +155,13 @@
         "description": "ไม่สามารถอ่านหมายเลขซีเรียลผ่านพร็อกซีได้\n\nกรอกด้วยตนเอง — มันแสดงอยู่บนฉลากใต้เครื่องพิมพ์ และบนตัวเครื่องพิมพ์ที่ การตั้งค่า → เครือข่าย",
         "data": {
           "serial": "หมายเลขซีเรียล"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera"
         }
       }
     },

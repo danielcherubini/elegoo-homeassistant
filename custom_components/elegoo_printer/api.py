@@ -37,6 +37,8 @@ from .const import (
 from .gcode import printer_download_enabled
 from .gcode.download import CC2GCodeDownloader, SdcpGCodeDownloader
 from .gcode.store import PrintJobStore
+from .jupiter2.client import Jupiter2Client
+from .jupiter2.const import JUPITER_HTTP_PORT
 from .mqtt.client import ElegooMQTTClient
 from .mqtt.const import MQTT_BROKER_PORT, MQTT_PORT
 from .mqtt.server import ElegooMQTTBroker
@@ -321,7 +323,7 @@ class ElegooPrinterApiClient:
         return printer_reachable
 
     @classmethod
-    async def async_create(  # noqa: PLR0911, PLR0912, PLR0915  # each tolerated offline exit (#171) adds a return
+    async def async_create(  # noqa: PLR0911, PLR0912, PLR0915, C901  # each tolerated offline exit (#171) adds a return
         cls,
         config: MappingProxyType[str, Any],
         logger: Logger,
@@ -359,7 +361,20 @@ class ElegooPrinterApiClient:
         )
 
         # Create appropriate client based on transport type
-        if printer.transport_type == TransportType.CC2_MQTT:
+        if printer.transport_type == TransportType.JUPITER_HTTP:
+            logger.info("Using Jupiter 2 HTTP transport for printer %s", printer.name)
+
+            # Jupiter 2 printers run their own HTTP server - no embedded broker needed
+            self.client = Jupiter2Client(
+                printer_ip=printer.connection_host or printer.ip_address or "",
+                logger=logger,
+                printer=printer,
+            )
+            # No proxy or embedded broker for Jupiter 2
+            self._proxy_server_enabled = False
+            self._mqtt_broker_enabled = False
+
+        elif printer.transport_type == TransportType.CC2_MQTT:
             logger.info("Using CC2 MQTT transport for printer %s", printer.name)
 
             # CC2 printers run their own MQTT broker - no embedded broker needed
@@ -448,7 +463,7 @@ class ElegooPrinterApiClient:
             )
 
         if config_entry is not None and isinstance(
-            self.client, (ElegooCC2Client, ElegooPrinterClient)
+            self.client, (ElegooCC2Client, ElegooPrinterClient, Jupiter2Client)
         ):
             # The print job and its data, as they were before a restart
             store = PrintJobStore.for_entry(hass, config_entry.entry_id)
@@ -514,6 +529,33 @@ class ElegooPrinterApiClient:
                     e,
                 )
                 printer_reachable = False
+        elif isinstance(self.client, Jupiter2Client):
+            # For Jupiter 2, verify the printer's HTTP server is reachable
+            try:
+                _, writer = await asyncio.wait_for(
+                    asyncio.open_connection(
+                        printer.ip_address or "", JUPITER_HTTP_PORT
+                    ),
+                    timeout=5.0,
+                )
+                writer.close()
+                await writer.wait_closed()
+                printer_reachable = True
+                logger.debug(
+                    "Jupiter 2 HTTP server at %s:%s is reachable",
+                    printer.ip_address,
+                    JUPITER_HTTP_PORT,
+                )
+            except (asyncio.TimeoutError, ConnectionRefusedError, OSError) as e:
+                log_probe = logger.info if self._allow_offline else logger.warning
+                log_probe(
+                    "Jupiter 2 HTTP server at %s:%s not reachable for printer %s: %s",
+                    printer.ip_address,
+                    JUPITER_HTTP_PORT,
+                    printer.name,
+                    e,
+                )
+                printer_reachable = False
         else:
             # For WebSocket, discover and test printer directly
             printer_reachable = await self._discover_printer_with_fallback(printer)
@@ -553,7 +595,7 @@ class ElegooPrinterApiClient:
 
         # Printer is reachable, now set up proxy if enabled
         # Note: MQTT/CC2 doesn't support proxy mode yet, only WebSocket does
-        mqtt_clients = (ElegooMQTTClient, ElegooCC2Client)
+        mqtt_clients = (ElegooMQTTClient, ElegooCC2Client, Jupiter2Client)
         if proxy_server_enabled and not isinstance(self.client, mqtt_clients):
             printer = await self._setup_proxy_if_enabled(printer)
             if printer is None:
@@ -574,7 +616,9 @@ class ElegooPrinterApiClient:
         )
         try:
             # MQTT/CC2 doesn't support proxy mode yet, only WebSocket does
-            if isinstance(self.client, (ElegooMQTTClient, ElegooCC2Client)):
+            if isinstance(
+                self.client, (ElegooMQTTClient, ElegooCC2Client, Jupiter2Client)
+            ):
                 connected = await self.client.connect_printer(printer)
             else:
                 connected = await self.client.connect_printer(
@@ -670,7 +714,7 @@ class ElegooPrinterApiClient:
             return self.server.get_local_ip()
         return self.printer.ip_address
 
-    async def reconnect(self) -> bool:
+    async def reconnect(self) -> bool:  # noqa: PLR0912
         """
         Asynchronously attempts to reconnect to the printer, using a proxy server if enabled.
 
@@ -695,12 +739,26 @@ class ElegooPrinterApiClient:
             printer.ip_address,
         )
 
-        # Test connectivity: for MQTT/CC2 test broker, for WebSocket test printer
+        # Test connectivity: MQTT/CC2 broker, Jupiter 2 HTTP, or WebSocket printer
         if isinstance(self.client, (ElegooMQTTClient, ElegooCC2Client)):
             # For MQTT/CC2, verify broker connectivity
             try:
                 _, writer = await asyncio.wait_for(
                     asyncio.open_connection(self._mqtt_host, self._mqtt_port),
+                    timeout=5.0,
+                )
+                writer.close()
+                await writer.wait_closed()
+                printer_reachable = True
+            except (asyncio.TimeoutError, ConnectionRefusedError, OSError):
+                printer_reachable = False
+        elif isinstance(self.client, Jupiter2Client):
+            # For Jupiter 2, verify the printer's HTTP server is reachable
+            try:
+                _, writer = await asyncio.wait_for(
+                    asyncio.open_connection(
+                        printer.ip_address or "", JUPITER_HTTP_PORT
+                    ),
                     timeout=5.0,
                 )
                 writer.close()
@@ -725,8 +783,8 @@ class ElegooPrinterApiClient:
             return False
 
         # Printer is reachable, handle proxy server if enabled
-        # Note: MQTT/CC2 doesn't support proxy mode yet, only WebSocket does
-        mqtt_clients = (ElegooMQTTClient, ElegooCC2Client)
+        # Note: MQTT/CC2/Jupiter 2 doesn't support proxy mode, only WebSocket does
+        mqtt_clients = (ElegooMQTTClient, ElegooCC2Client, Jupiter2Client)
         if self._proxy_server_enabled and not isinstance(self.client, mqtt_clients):
             # Release existing reference before creating new one
             if self.server is not None:
@@ -743,9 +801,11 @@ class ElegooPrinterApiClient:
             printer.ip_address,
             self._proxy_server_enabled and self.server is not None,
         )
-        # MQTT/CC2 doesn't support proxy mode yet, only WebSocket does
+        # MQTT/CC2/Jupiter 2 doesn't support proxy mode, only WebSocket does
         try:
-            if isinstance(self.client, (ElegooMQTTClient, ElegooCC2Client)):
+            if isinstance(
+                self.client, (ElegooMQTTClient, ElegooCC2Client, Jupiter2Client)
+            ):
                 connected = await self.client.connect_printer(printer)
             else:
                 connected = await self.client.connect_printer(
