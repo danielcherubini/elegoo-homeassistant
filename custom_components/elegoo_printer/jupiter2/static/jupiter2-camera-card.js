@@ -1,56 +1,33 @@
 /**
  * Jupiter 2 Chamber Camera — WebCodecs H.264 decoder card.
  *
+ * This file must be loaded as an HA resource before the card can be used.
+ * The integration auto-registers it at /local/jupiter2-camera-card.js.
+ *
+ * To set up:
+ *   1. Dashboard menu (⋮) → Resources → Add
+ *   2. URL: /local/jupiter2-camera-card.js
+ *   3. Type: JavaScript Module
+ *   4. After adding, refresh the dashboard
+ *   5. Add card → Custom → jupiter2-camera-card
+ *
  * Connects to the WebSocket RTSP bridge at /api/jupiter2/rtsp, feeds H.264
  * NAL units to the browser's native VideoDecoder (WebCodecs), and renders
- * to a <video> element. No transcoding — hardware-accelerated decode.
- *
- * Usage in Lovelace:
- *   type: custom:jupiter2-camera-card
- *   printer_name: Jupiter 2   # optional, for the title bar
- *
- * Falls back to a message when WebCodecs is not available (Firefox, older
- * browsers). The standard HA camera entity (ffmpeg MJPEG) remains as the
- * always-available path.
+ * to a <canvas> element. No transcoding — hardware-accelerated decode.
  */
 
-const HA_URL = window.location.origin;
 const WS_PATH = "/api/jupiter2/rtsp";
 
-/**
- * Strip the H.264 start code (3 or 4 bytes) from a NAL unit.
- * @param {Uint8Array} nal - NAL unit with start code prefix.
- * @returns {Uint8Array} NAL unit without start code.
- */
 function stripStartCode(nal) {
-  if (
-    nal.length >= 4 &&
-    nal[0] === 0 &&
-    nal[1] === 0 &&
-    nal[2] === 0 &&
-    nal[3] === 1
-  ) {
+  if (nal.length >= 4 && nal[0] === 0 && nal[1] === 0 && nal[2] === 0 && nal[3] === 1)
     return nal.slice(4);
-  }
-  if (
-    nal.length >= 3 &&
-    nal[0] === 0 &&
-    nal[1] === 0 &&
-    nal[2] === 1
-  ) {
+  if (nal.length >= 3 && nal[0] === 0 && nal[1] === 0 && nal[2] === 1)
     return nal.slice(3);
-  }
   return nal;
 }
 
-/**
- * Find SPS (type 7) and PPS (type 8) in a list of NAL units.
- * @param {Uint8Array[]} nals - NAL units (with start codes).
- * @returns {{sps: Uint8Array|null, pps: Uint8Array|null}}
- */
 function findSpsPps(nals) {
-  let sps = null;
-  let pps = null;
+  let sps = null, pps = null;
   for (const nal of nals) {
     const d = stripStartCode(nal);
     if (d.length === 0) continue;
@@ -62,71 +39,31 @@ function findSpsPps(nals) {
   return { sps, pps };
 }
 
-/**
- * Build an AVCDecoderConfigurationRecord (avcC) from SPS/PPS.
- * @param {Uint8Array} sps - Sequence Parameter Set (without start code).
- * @param {Uint8Array|null} pps - Picture Parameter Set (without start code).
- * @returns {Uint8Array} avcC bytes.
- */
 function buildAvcC(sps, pps) {
   const parts = [
-    1, // configurationVersion
-    sps[0], // profileIndication
-    sps[1], // profileCompatibility
-    sps[2], // levelIndication
-    0xfc, // lengthSizeMinusOne (4-byte NAL length) | reserved
-    0xe1, // numberOfSequenceParameterSets (1)
-    (sps.length >> 8) & 0xff, // sequenceParameterLength high
-    sps.length & 0xff, // sequenceParameterLength low
-    ...sps, // SPS data
+    1, sps[0], sps[1], sps[2], 0xfc, 0xe1,
+    (sps.length >> 8) & 0xff, sps.length & 0xff, ...sps,
   ];
   if (pps) {
-    parts.push(
-      1, // numberOfPictureParameterSets
-      (pps.length >> 8) & 0xff,
-      pps.length & 0xff,
-      ...pps
-    );
+    parts.push(1, (pps.length >> 8) & 0xff, pps.length & 0xff, ...pps);
   } else {
     parts.push(0);
   }
   return new Uint8Array(parts);
 }
 
-function makeCard(hass, config) {
+function makeCard(config) {
   const root = document.createElement("ha-card");
   const style = document.createElement("style");
   style.textContent = `
-    .cam-title {
-      padding: 8px 16px 0;
-      font-weight: 600;
-      font-size: 15px;
-    }
-    .cam-wrap {
-      position: relative;
-      width: 100%;
-      padding: 8px 16px 16px;
-    }
-    .cam-video {
-      width: 100%;
-      aspect-ratio: 16 / 9;
-      background: #000;
-      border-radius: 8px;
-      object-fit: contain;
-    }
+    .cam-title { padding: 8px 16px 0; font-weight: 600; font-size: 15px; }
+    .cam-wrap { position: relative; width: 100%; padding: 8px 16px 16px; }
+    .cam-canvas { width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 8px; display: block; }
     .cam-overlay {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: #fff;
-      font-size: 14px;
-      background: rgba(0, 0, 0, 0.6);
-      border-radius: 8px;
-      padding: 16px;
-      text-align: center;
-      cursor: pointer;
+      position: absolute; inset: 0; display: flex; align-items: center;
+      justify-content: center; color: #fff; font-size: 14px;
+      background: rgba(0,0,0,0.6); border-radius: 8px; padding: 16px;
+      text-align: center; cursor: pointer;
     }
   `;
   root.appendChild(style);
@@ -144,193 +81,140 @@ function makeCard(hass, config) {
   canvas.className = "cam-canvas";
   canvas.width = 1280;
   canvas.height = 720;
-  canvas.style.width = "100%";
-  canvas.style.aspectRatio = "16 / 9";
-  canvas.style.background = "#000";
-  canvas.style.borderRadius = "8px";
   wrap.appendChild(canvas);
-
-  const video = document.createElement("video");
-  video.className = "cam-video";
-  video.autoplay = true;
-  video.muted = true;
-  video.playsInline = true;
-  video.style.display = "none"; // hidden; canvas is the visible element
-  wrap.appendChild(video);
 
   const overlay = document.createElement("div");
   overlay.className = "cam-overlay";
   overlay.textContent = "Connecting\u2026";
   wrap.appendChild(overlay);
 
+  let decoder = null, ws = null, nalChunks = [];
+  let started = false, disposed = false, decoderConfigured = false;
+  let frameCount = 0, nalCount = 0, bytesReceived = 0;
+
   function showOverlay(msg) {
     overlay.innerHTML = msg;
     overlay.style.display = "flex";
   }
-  function hideOverlay() {
-    overlay.style.display = "none";
-  }
 
-  let decoder = null;
-  let ws = null;
-  let nalChunks = [];
-  let started = false;
-  let disposed = false;
-
-  /**
-   * Fully tear down the WebSocket and decoder.
-   * Safe to call multiple times.
-   */
   function dispose() {
     disposed = true;
     if (ws) {
-      ws.onclose = null;
-      ws.onerror = null;
-      ws.onmessage = null;
-      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      ws.onclose = ws.onerror = ws.onmessage = null;
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)
         ws.close();
-      }
       ws = null;
     }
-    if (decoder) {
-      try {
-        decoder.close();
-      } catch (_) {
-        /* already closed */
-      }
-      decoder = null;
-    }
+    if (decoder) { try { decoder.close(); } catch (_) {} decoder = null; }
     nalChunks = [];
     started = false;
-    if (video.srcObject) {
-      video.srcObject = null;
-    }
+    decoderConfigured = false;
+    frameCount = 0;
+    nalCount = 0;
+    bytesReceived = 0;
+    canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
   }
 
-  function checkWebCodecs() {
-    if (typeof VideoDecoder === "undefined") {
-      showOverlay(
-        "WebCodecs not available in this browser.<br>" +
-          "Use Chrome 107+ or Edge 107+ for hardware H.264 decoding."
-      );
-      return false;
-    }
-    return true;
-  }
+  root._j2card_dispose = dispose;
 
   function feedDecoder(nal) {
+    if (!decoder) return;
     const data = stripStartCode(nal);
     if (data.length === 0) return;
-    const frame = new VideoFrame(data, {
-      timestamp: performance.now() * 1000,
-    });
-    decoder.decode(frame);
-    frame.close();
+    try {
+      const frame = new VideoFrame(data, { timestamp: frameCount * 33333 });
+      decoder.decode(frame);
+      frame.close();
+    } catch (_) {}
   }
 
   function configureDecoder() {
+    if (decoderConfigured) return true;
     const { sps, pps } = findSpsPps(nalChunks);
-    if (!sps) {
-      showOverlay("No SPS found in stream. Cannot configure decoder.");
-      return false;
-    }
-
+    if (!sps) return false;
     const avcC = buildAvcC(sps, pps);
-    const codecStr =
-      "avc1." +
+    const codecStr = "avc1." +
       sps[0].toString(16).padStart(2, "0") +
       sps[1].toString(16).padStart(2, "0") +
       sps[2].toString(16).padStart(2, "0");
-
-    decoder = new VideoDecoder({
-      output: (frame) => {
-        if (disposed) {
+    try {
+      decoder = new VideoDecoder({
+        output: (frame) => {
+          if (disposed) { frame.close(); return; }
+          canvas.getContext("2d").drawImage(frame, 0, 0, canvas.width, canvas.height);
           frame.close();
-          return;
-        }
-        // Draw the decoded frame to a canvas, then update the video element.
-        // MediaStreamTrack from VideoDecoder output is not directly usable
-        // in all browsers; canvas drawImage is the reliable path.
-        const canvas = video.parentElement.querySelector(".cam-canvas");
-        if (canvas) {
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
-        }
-        frame.close();
-      },
-      error: (e) => {
-        showOverlay("Decode error: " + e);
-      },
-    });
-
-    decoder.configure({
-      codec: codecStr,
-      description: avcC,
-    });
-
-    // Flush any buffered NALs.
-    for (const nal of nalChunks) {
-      feedDecoder(nal);
+          frameCount++;
+          if (frameCount === 1) overlay.style.display = "none";
+        },
+        error: (e) => { if (!disposed) showOverlay("Decode error: " + e); },
+      });
+      decoder.configure({ codec: codecStr, description: avcC });
+      decoderConfigured = true;
+      for (const nal of nalChunks) feedDecoder(nal);
+      nalChunks = [];
+      return true;
+    } catch (e) {
+      showOverlay("Decoder config failed: " + e.message);
+      return false;
     }
-    nalChunks = [];
-    return true;
   }
 
-  async function start() {
+  function start() {
     if (started || disposed) return;
-    if (!checkWebCodecs()) return;
+    if (typeof VideoDecoder === "undefined") {
+      showOverlay("WebCodecs not available.<br>Use Chrome 107+ or Edge 107+.");
+      return;
+    }
     started = true;
-
     try {
       const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      ws = new WebSocket(wsProto + "//" + window.location.host + WS_PATH);
+      const wsUrl = wsProto + "//" + window.location.host + WS_PATH;
+      showOverlay("Connecting to bridge\u2026");
+      ws = new WebSocket(wsUrl);
       ws.binaryType = "arraybuffer";
 
       ws.onopen = () => {
-        showOverlay("Stream starting\u2026");
+        if (disposed) return;
+        showOverlay("Connected. Waiting for stream\u2026");
       };
 
       ws.onmessage = (event) => {
         if (disposed) return;
-
         if (typeof event.data === "string") {
           const msg = JSON.parse(event.data);
-          if (msg.type === "ready") {
-            hideOverlay();
-          } else if (msg.type === "error") {
-            showOverlay("Error: " + msg.message);
+          if (msg.type === "ready") showOverlay("Decoding\u2026");
+          else if (msg.type === "error") {
+            showOverlay("Error: " + msg.message + "<br>Click to retry.");
+            started = false;
           }
           return;
         }
-
         const nal = new Uint8Array(event.data);
-
-        if (!decoder) {
+        nalCount++;
+        bytesReceived += nal.length;
+        if (!decoderConfigured) {
           nalChunks.push(nal);
-          // Try to configure once we have at least 2 NALs (SPS + PPS,
-          // or SPS + IDR).
           if (nalChunks.length >= 2) {
-            configureDecoder();
+            if (!configureDecoder() && nalChunks.length > 100) {
+              showOverlay("No SPS after 100 NALs.<br>Click to retry.");
+              started = false;
+            }
           }
-          return;
+        } else {
+          feedDecoder(nal);
         }
-
-        feedDecoder(nal);
       };
 
       ws.onerror = () => {
         if (!disposed) {
-          showOverlay("WebSocket error. Is the printer reachable?");
+          showOverlay("WebSocket error.<br>Is the printer reachable?<br>Click to retry.");
+          started = false;
         }
       };
 
       ws.onclose = (e) => {
         if (disposed) return;
-        showOverlay(
-          "Disconnected (code " +
-            e.code +
-            ").<br>Click the card to reconnect."
-        );
+        showOverlay("Disconnected (code " + e.code + ").<br>Click to reconnect.");
         started = false;
       };
     } catch (e) {
@@ -339,32 +223,12 @@ function makeCard(hass, config) {
     }
   }
 
-  // Reconnect on click when not actively streaming.
   root.addEventListener("click", () => {
     if (disposed) return;
-    if (ws && (ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
-      dispose();
-      showOverlay("Reconnecting\u2026");
-      start();
-    }
+    if (!started && !decoderConfigured) { dispose(); start(); }
   });
-
-  // Expose dispose so _render can call it when replacing the card.
-  root._j2card_dispose = dispose;
-
-  // Clean up when the element is removed from the DOM.
-  const observer = new MutationObserver(() => {
-    if (!root.isConnected) {
-      dispose();
-      observer.disconnect();
-    }
-  });
-  observer.observe(document.body, { childList: true, subtree: true });
-
-  root._j2card_observer = observer;
 
   start();
-
   return root;
 }
 
@@ -376,34 +240,24 @@ class Jupiter2CameraCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    this._render(hass);
+    this._render();
   }
 
-  _render(hass) {
-    // Dispose the old card's WebSocket + decoder before replacing.
-    if (this.lastChild && this.lastChild._j2card_dispose) {
+  _render() {
+    if (this.lastChild && this.lastChild._j2card_dispose)
       this.lastChild._j2card_dispose();
-    }
-    if (this.lastChild && this.lastChild._j2card_observer) {
-      this.lastChild._j2card_observer.disconnect();
-    }
-    const card = makeCard(hass, this._config);
-    this.replaceChildren(card);
+    this.replaceChildren(makeCard(this._config));
   }
 
   disconnectedCallback() {
-    if (this.lastChild && this.lastChild._j2card_dispose) {
+    if (this.lastChild && this.lastChild._j2card_dispose)
       this.lastChild._j2card_dispose();
-    }
-    if (this.lastChild && this.lastChild._j2card_observer) {
-      this.lastChild._j2card_observer.disconnect();
-    }
   }
 
-  getCardSize() {
-    return 3;
-  }
+  getCardSize() { return 3; }
 }
 
-customElements.define("jupiter2-camera-card", Jupiter2CameraCard);
-console.info("jupiter2-camera-card registered");
+if (!customElements.get("jupiter2-camera-card")) {
+  customElements.define("jupiter2-camera-card", Jupiter2CameraCard);
+}
+console.info("[jupiter2-camera-card] registered — add a custom card of type 'jupiter2-camera-card'");
