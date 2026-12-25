@@ -8,6 +8,7 @@ routing logic for the centralized proxy server.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import json
 import re
 import socket
@@ -1263,8 +1264,10 @@ class ElegooPrinterServer:
             if matches and matches[1]:
                 encoding = matches[1]
         previous = ""
+        # A character can be split between two chunks
+        decoder = codecs.getincrementaldecoder(encoding)()
         async for chunk in upstream_response.content.iter_any():
-            current = chunk.decode(encoding)
+            current = decoder.decode(chunk)
             previous_length = len(previous)
             if previous_length > 0:
                 combined = previous + current
@@ -1275,6 +1278,7 @@ class ElegooPrinterServer:
                 previous = replaced[half_len:]
             else:
                 previous = current
+        previous += decoder.decode(b"", final=True)
 
         await client_response.write(previous.encode(encoding))
         await client_response.write_eof()
