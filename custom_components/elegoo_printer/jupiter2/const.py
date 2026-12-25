@@ -48,3 +48,15 @@ JUPITER_MAX_CONSECUTIVE_FAILURES = 3
 # The model string registered for a Jupiter 2. "jupiter" must stay in
 # PrinterType.from_model's resin keywords so the model resolves to RESIN.
 JUPITER2_MODEL = "Jupiter 2"
+
+# WebSocket RTSP bridge (H.264 → WebCodecs). The bridge pulls the printer's
+# RTSP stream via ffmpeg and forwards raw NAL units over a WebSocket to the
+# browser, where WebCodecs decodes them natively (hardware-accelerated, no
+# MJPEG transcoding). See ws_bridge.py.
+JUPITER_WS_BRIDGE_PORT = 8554  # RTSP camera port
+JUPITER_WS_BRIDGE_PATH = "/api/jupiter2/rtsp"  # aiohttp route on HA's webserver
+# How long to wait for the first NAL unit after ffmpeg starts. A black screen
+# for longer than this usually means the RTSP stream is idle (no active login).
+JUPITER_WS_BRIDGE_FIRST_FRAME_TIMEOUT = 10.0
+# ffmpeg reads this much per loop iteration from its stdout pipe.
+JUPITER_WS_BRIDGE_READ_SIZE = 65536  # 64 KiB
