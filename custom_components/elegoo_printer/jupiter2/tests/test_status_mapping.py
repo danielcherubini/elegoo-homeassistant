@@ -308,3 +308,28 @@ class TestTemperatureMapping:
         result = JupiterStatusMapper.map_status(info, status)
         assert result.temp_of_tank == 0.0
         assert result.temp_target_tank == 0.0
+
+
+class TestLightStatusMapping:
+    """Test the chamber light status mapping (read-only)."""
+
+    def test_light_on(self):
+        """Light=1 → status.light == 1."""
+        info = _make_status_info(0)
+        status = _make_status_resp({"CurrentStatus": JUPITER5_CURRENT_IDLE, "Light": 1})
+        result = JupiterStatusMapper.map_status(info, status)
+        assert result.light == 1
+
+    def test_light_off(self):
+        """Light=0 → status.light == 0."""
+        info = _make_status_info(0)
+        status = _make_status_resp({"CurrentStatus": JUPITER5_CURRENT_IDLE, "Light": 0})
+        result = JupiterStatusMapper.map_status(info, status)
+        assert result.light == 0
+
+    def test_light_missing(self):
+        """No Light field → default 0."""
+        info = _make_status_info(0)
+        status = _make_status_resp({"CurrentStatus": JUPITER5_CURRENT_IDLE})
+        result = JupiterStatusMapper.map_status(info, status)
+        assert result.light == 0

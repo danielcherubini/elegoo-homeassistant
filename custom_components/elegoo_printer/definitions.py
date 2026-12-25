@@ -675,6 +675,21 @@ PRINTER_BINARY_STATUS_RESIN_VAT_HEATER: tuple[
     ),
 )
 
+# Binary sensor for the Jupiter 2 chamber light (read-only; no local control)
+PRINTER_BINARY_STATUS_JUPITER_LIGHT: tuple[
+    ElegooPrinterBinarySensorEntityDescription, ...
+] = (
+    ElegooPrinterBinarySensorEntityDescription(
+        key="chamber_light",
+        name="Chamber Light",
+        icon="mdi:lamp",
+        device_class=BinarySensorDeviceClass.LIGHT,
+        value_fn=lambda printer_data: (
+            printer_data and printer_data.status and printer_data.status.light == 1
+        ),
+    ),
+)
+
 PRINTER_ATTRIBUTES_RESIN: tuple[ElegooPrinterSensorEntityDescription, ...] = (
     ElegooPrinterSensorEntityDescription(
         key="release_film_max",

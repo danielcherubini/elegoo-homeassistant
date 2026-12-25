@@ -145,6 +145,9 @@ class JupiterStatusMapper:
         if isinstance(temp_uvled, (int, float)):
             result.temp_of_uvled = _to_display(float(temp_uvled))
 
+        # Chamber light (read-only; no local control endpoint on this firmware)
+        result.light = int(printer.get("Light", 0))
+
         result.print_info = cls._map_print_info(printer, printer_type)
 
         return result

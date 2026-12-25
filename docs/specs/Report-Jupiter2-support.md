@@ -136,8 +136,11 @@ Useful live-verified fields mapped to the shared models:
 - `CurrentTicks` / `LeftTicks` are in **seconds** and are multiplied by 1000 to match
   the `PrintInfo` millisecond convention.
 - `PreviousStatus`, `ReleaseFilm`, `TimeLapseStatus`, `ForeignObjectDetectionState/Time`,
-  `TempOfUVLED`, `Camera`, `Light`, `AutoResinFeed` are available but not currently
+  `TempOfUVLED`, `Camera`, `AutoResinFeed` are available but not currently
   surfaced as entities.
+- `Light` (0 = off, 1 = on) **is** surfaced as a read-only binary sensor
+  ("Chamber Light", `mdi:lamp`, `device_class=LIGHT`). The field is read-only on
+  this firmware — there is no local control endpoint (§2.11).
 
 ### 2.5 File upload (mirrors the slicer's `sendFile`)
 
@@ -327,12 +330,12 @@ Accepts both sync and async `on_progress` callbacks.
 ### 3.7 `jupiter2/__init__.py` (20 lines)
 Package docstring + re-exports `Jupiter2Client` and `JupiterDiscovery`.
 
-### 3.8 `jupiter2/tests/` (57 tests)
+### 3.8 `jupiter2/tests/` (60 tests)
 Self-contained unit tests (no conftest), mirroring the `cc2/tests/` conventions:
 
 | Module | Tests | Covers |
 |--------|-------|--------|
-| `test_status_mapping.py` | 30 | Every machine + print status code, temperature mapping (C passthrough, C→F conversion, missing fields), tick scaling |
+| `test_status_mapping.py` | 33 | Every machine + print status code, temperature mapping (C passthrough, C→F conversion, missing fields), tick scaling, light status (on/off/missing) |
 | `test_client.py` | 12 | Login success/failure/no-key/network-error, disconnect, status poll, print start/pause/stop bodies, not-connected, 3-strike drop |
 | `test_upload.py` | 8 | Single/multi-chunk, empty file, missing file, no-completion, HTTP 500, stop-on-failure, header capture |
 | `test_discovery.py` | 7 | Success, no-camera, timeout, no-success, JSON decode error, `discover_as_printers`, firmware field |
@@ -359,7 +362,26 @@ async-context-manager response objects (an `AsyncMock` breaks `async with`).
   data was already mapped in `jupiter2/models.py` but no sensor entity was created
   without this list entry.
 
-### 4.3 `api.py` (`ElegooPrinterApiClient`)
+### 4.3 `sdcp/models/status.py`
+- Added `self.light: int = int(status.get("Light", 0))` to `PrinterStatus.__init__`
+  (after `platform_type`). This is the chamber light state (0 = off, 1 = on),
+  read-only on the Jupiter 2. The field is consumed by the new binary sensor
+  (§4.5).
+
+### 4.4 `definitions.py`
+- New `PRINTER_BINARY_STATUS_JUPITER_LIGHT` tuple — a single
+  `ElegooPrinterBinarySensorEntityDescription` with `key="chamber_light"`,
+  `name="Chamber Light"`, `icon="mdi:lamp"`,
+  `device_class=BinarySensorDeviceClass.LIGHT`, and a `value_fn` that reads
+  `status.light == 1`.
+
+### 4.5 `binary_sensor.py`
+- Imported `PRINTER_BINARY_STATUS_JUPITER_LIGHT` and `TransportType`.
+- Added `if printer.transport_type == TransportType.JUPITER_HTTP: sensors.extend(PRINTER_BINARY_STATUS_JUPITER_LIGHT)`
+  after the vat-heater block, so the chamber light sensor appears only for Jupiter 2
+  entries.
+
+### 4.6 `api.py` (`ElegooPrinterApiClient`)
 - Imports `Jupiter2Client` and `JUPITER_HTTP_PORT`.
 - `async_create`: new **first** branch — `if printer.transport_type == JUPITER_HTTP`
   constructs `Jupiter2Client(...)` and forces `_proxy_server_enabled = False` and
@@ -371,7 +393,7 @@ async-context-manager response objects (an `AsyncMock` breaks `async with`).
 - `elegoo_disconnect()` already delegates to `client.disconnect()`, which performs the
   Jupiter 2 logout.
 
-### 4.4 `config_flow.py`
+### 4.7 `config_flow.py`
 - Imports `JupiterDiscovery`.
 - `_async_test_connection`: new `JUPITER_HTTP` branch that builds a `Jupiter2Client`,
   calls `connect_printer`, and aborts with a connection error if it can't bind.
@@ -386,7 +408,7 @@ async-context-manager response objects (an `AsyncMock` breaks `async with`).
   `async_step_jupiter2_options_flow`, backed by `_jupiter2_options_schema()`
   (IP address, camera enabled, allow-printer-offline).
 
-### 4.5 `__init__.py` (services)
+### 4.8 `__init__.py` (services)
 - Imports `Jupiter2Client`, `JUPITER_HTTP_PORT`, and `upload_file` (as
   `jupiter2_upload_file`).
 - `_async_start_print`: new Jupiter 2 branch — resolves the `Jupiter2Client` and calls
@@ -402,33 +424,33 @@ async-context-manager response objects (an `AsyncMock` breaks `async with`).
 - Registered in `async_setup`.
 - The pre-existing test that pinned the service count to 4 was updated to 5.
 
-### 4.6 `entity.py`
+### 4.9 `entity.py`
 `device_info` → `configuration_url`: a Jupiter 2 printer points to
 `http://<ip>:8080` (the printer's own UI) instead of the WebSocket `:3030` / proxy URL.
 
-### 4.7 `services.yaml`
+### 4.10 `services.yaml`
 - New `jupiter2_upload` block (config-entry selector, file path, optional filename,
   optional `start` boolean).
 - `start_print` description updated to mention Jupiter 2.
 
-### 4.8 Translations
+### 4.11 Translations
 - `translations/en.json`: added `config.step.jupiter2_options` and
   `options.step.jupiter2_options` (titles, descriptions, field labels).
 - **All 18 other locales** received the same keys (English fallback text), preserving
   the leaf-key parity required by `test_every_en_key_exists_in_every_locale`.
 
-### 4.9 `pyproject.toml`
+### 4.12 `pyproject.toml`
 Added per-file lint ignores for `jupiter2/tests/*.py` matching the `cc2/tests/`
 conventions (S101, SLF001, ANN*, PLR2004, TRY/EM, etc.).
 
-### 4.10 `README.md`
+### 4.13 `README.md`
 Replaced the "Jupiter 2 not supported (yet)" section with a "Jupiter 2 (Elegoo5
 HTTP)" section: protocol summary, what works (including vat heater sensors, print
 history, file list fallback, file delete), known limitations (including the
 print-start firmware bug, cloud-only light control, single-client binding), manual-IP
 setup steps, and network requirements.
 
-### 4.11 `docs/research/elegoo-jupiter-2-connectivity.md`
+### 4.14 `docs/research/elegoo-jupiter-2-connectivity.md`
 Updated with live-verification results: corrected the WS 8081 note (not vestigial —
 it pushes status), added firmware bug notes (print_start crash, /api/files missing,
 IsFahrenheit semantics, LightHandler not registered, single-client binding), added
@@ -447,6 +469,9 @@ Because the Jupiter 2 is registered as `RESIN` + `V1`, the existing entity gatin
   `PRINTER_STATUS_RESIN_VAT_HEATER` (added via `PRINTERS_WITH_VAT_HEATER`).
   The vat-heater set provides resin temperature, target temperature, and heater
   state — all populated from the live `/status` payload with C→F conversion.
+- **Binary sensors:** `PRINARY_ATTRIBUTES_BINARY_COMMON` +
+  `PRINTER_BINARY_STATUS_JUPITER_LIGHT` (chamber light, read-only, gated on
+  `transport_type == JUPITER_HTTP`).
 - **Camera:** `ElegooStreamCamera` (ffmpeg/RTSP) — reused unchanged; works because
   `get_printer_video()` returns the RTSP URL and `set_printer_video_stream()` is a
   no-op.
@@ -470,7 +495,7 @@ VIRTUAL_ENV=.venv uv run pytest
 Result at the time of this report:
 - `ruff format`: 158 files, no outstanding changes.
 - `ruff check`: All checks passed.
-- `pytest`: **1250 passed** (1246 pre-existing + 57 new Jupiter 2 tests),
+- `pytest`: **1253 passed** (1246 pre-existing + 60 new Jupiter 2 tests),
   12 warnings, no regressions.
 
 ### Live verification (192.168.49.99, fw 01.00.02.25)
@@ -491,6 +516,7 @@ Result at the time of this report:
 | Print pause/resume/stop | ⚠️ Untested (server down after print_start crash) |
 | File delete (`POST /api/delete`) | ⚠️ Not tested live (would delete a file) |
 | Light control | ❌ No local endpoint (cloud-only) |
+| Light status | ✅ Read-only binary sensor (`Light` field in `/status`) |
 | Logout (`POST /logout`) | ✅ Releases binding (`binder: none`) |
 
 ---
@@ -503,12 +529,14 @@ Result at the time of this report:
    upload, history, and file listing only. This may be fixed in a future firmware
    update. **Worth reporting to Elegoo.**
 
-2. **No light control via local network** — the on-device `ds_gui` has an
+2. **No light *control* via local network** — the on-device `ds_gui` has an
    `http::LightHandler` and a cloud (Agora RTM / MQTT) light path, but **no local
    HTTP light endpoint is registered on fw 01.00.02.25**. The chamber LED is
-   controlled via the touchscreen or the Elegoo cloud. No light entity is exposed.
-   (The LED sysfs path is `/sys/devices/platform/ds_ambient_led/leds/ds-ambi-led/brightness`
-   if a firmware update exposes control, or via SSH on port 22.)
+   controlled via the touchscreen or the Elegoo cloud. The LED *state* is exposed
+   as a read-only binary sensor ("Chamber Light") via the `Light` field in
+   `/status`. (The LED sysfs path is
+   `/sys/devices/platform/ds_ambient_led/leds/ds-ambi-led/brightness` if a firmware
+   update exposes control, or via SSH on port 22.)
 
 3. **Single-client binding** — only one authenticated client at a time; if Lychee /
    SatelLite / the Matrix app holds the session, the integration's control features
@@ -550,14 +578,17 @@ custom_components/elegoo_printer/jupiter2/tests/test_status_mapping.py
 custom_components/elegoo_printer/jupiter2/tests/test_upload.py
 ```
 
-**Modified (11):**
+**Modified (14):**
 ```
 custom_components/elegoo_printer/api.py
 custom_components/elegoo_printer/config_flow.py
 custom_components/elegoo_printer/__init__.py
 custom_components/elegoo_printer/entity.py
+custom_components/elegoo_printer/definitions.py
+custom_components/elegoo_printer/binary_sensor.py
 custom_components/elegoo_printer/sdcp/models/enums.py
 custom_components/elegoo_printer/sdcp/models/printer.py
+custom_components/elegoo_printer/sdcp/models/status.py
 custom_components/elegoo_printer/services.yaml
 custom_components/elegoo_printer/translations/en.json
 custom_components/elegoo_printer/translations/*.json   (18 other locales)
