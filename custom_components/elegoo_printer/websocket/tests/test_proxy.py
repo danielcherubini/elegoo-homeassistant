@@ -1,6 +1,7 @@
 """Tests for ElegooPrinterServer utility functions."""
 
-from unittest.mock import Mock, patch
+from collections.abc import AsyncIterator
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -236,6 +237,33 @@ class TestElegooPrinterServerUtilities:
 
         # Should not inject ID parameter if printer has no ID
         assert "websocket?id=" not in result
+
+    @pytest.mark.asyncio
+    async def test_transformed_response_character_split_between_chunks(
+        self, proxy_server: ElegooPrinterServer, sample_printer: Printer
+    ) -> None:
+        """Test that a character split between two chunks is passed on intact."""
+        script = 'const label = "打印完成";'
+        data = script.encode()
+
+        async def chunks() -> AsyncIterator[bytes]:
+            yield data[:16]  # ends within the first Chinese character
+            yield data[16:]
+
+        upstream_response = Mock()
+        upstream_response.content.iter_any = chunks
+        client_response = Mock(headers={"content-type": "text/javascript"})
+        client_response.prepare = AsyncMock()
+        client_response.write = AsyncMock()
+        client_response.write_eof = AsyncMock()
+
+        await proxy_server._transformed_streamed_response(
+            Mock(), client_response, upstream_response, sample_printer
+        )
+
+        writes = client_response.write.call_args_list
+        written = b"".join(call.args[0] for call in writes)
+        assert written.decode() == script
 
     def test_check_ports_are_available_success(
         self, proxy_server: ElegooPrinterServer
