@@ -1334,7 +1334,7 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         LOGGER.info("Routing to CC2 auth flow for proxy entry")
         return await self.async_step_cc2_auth_check()
 
-    async def async_step_manual_ip(  # noqa: PLR0911, PLR0912
+    async def async_step_manual_ip(  # noqa: PLR0911, PLR0912, PLR0915
         self,
         user_input: dict[str, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
@@ -1422,6 +1422,23 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     ip_address,
                 )
                 printer_object = await self._async_probe_websocket_printer(ip_address)
+
+            if not printer_object and ip_address:
+                # Final fallback: Jupiter 2 uses plain HTTP on port 8080 with
+                # no SDCP/CC2 discovery. Probe GET /info directly.
+                LOGGER.debug(
+                    "Discovery silent for %s, probing Jupiter 2 HTTP API",
+                    ip_address,
+                )
+                j2_printers = await self.hass.async_add_executor_job(
+                    JupiterDiscovery.discover_as_printers, ip_address
+                )
+                if j2_printers:
+                    printer_object = j2_printers[0]
+                    LOGGER.info(
+                        "Found Jupiter 2 printer via HTTP discovery: %s",
+                        printer_object.name,
+                    )
 
             if not printer_object:
                 LOGGER.warning("No printer found at IP address: %s", ip_address)
