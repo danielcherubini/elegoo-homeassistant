@@ -562,15 +562,27 @@ class Jupiter2Client:
         """
         video = self.printer_data.video
         if not video.video_url:
-            try:
-                body = await self._request("GET", JUPITER_ROUTE_LIVE_CAMERA, auth=True)
-            except (ElegooPrinterConnectionError, ElegooPrinterNotConnectedError):
-                self.logger.debug(
-                    "Live camera URL request failed; keeping the previous value"
-                )
-                return video
-            if body.get("success") and body.get("rtsp_url"):
-                video.video_url = str(body["rtsp_url"])
+            if self.api_key:
+                # Preferred: ask the printer for the canonical URL.
+                try:
+                    body = await self._request(
+                        "GET", JUPITER_ROUTE_LIVE_CAMERA, auth=True
+                    )
+                except (ElegooPrinterConnectionError, ElegooPrinterNotConnectedError):
+                    self.logger.debug(
+                        "Live camera URL request failed; falling back to local"
+                    )
+                    body = None
+                if body and body.get("success") and body.get("rtsp_url"):
+                    video.video_url = str(body["rtsp_url"])
+            # Fallback: the RTSP server (v4l2rtspserver) always listens on
+            # port 8554 at /camera. This works without the login session,
+            # so the camera stays available in status-only mode (when
+            # another app holds the single-client binding).
+            if not video.video_url:
+                host = self.printer.connection_host or self.printer_ip
+                if host:
+                    video.video_url = f"rtsp://{host}:8554/camera"
         return video
 
     # ------------------------------------------------------------------

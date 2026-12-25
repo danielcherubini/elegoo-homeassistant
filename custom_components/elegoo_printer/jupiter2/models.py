@@ -255,6 +255,13 @@ class JupiterStatusMapper:
                 "MainboardID": mainboard_id,
                 "SDCPStatus": 1,  # We are talking to it; that is connected.
                 "CameraStatus": 1 if info.get("camera") else 0,
+                # The Jupiter 2 RTSP server (v4l2rtspserver) accepts one
+                # concurrent stream. Setting max=1 / connected=0 keeps the
+                # camera layer's _is_over_capacity() check from always
+                # returning True (0 >= 0). Keys must match the SDCP
+                # PrinterAttributes field names exactly.
+                "MaximumVideoStreamAllowed": 1,
+                "NumberOfVideoStreamConnected": 0,
             }
         }
         return PrinterAttributes(attrs_dict)
