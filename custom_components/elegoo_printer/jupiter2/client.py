@@ -562,6 +562,17 @@ class Jupiter2Client:
         """
         video = self.printer_data.video
         if not video.video_url:
+            # The RTSP server produces frames only while an HTTP session is
+            # active (login + /api/printer/livecamera call). If we don't hold
+            # the binding yet, attempt a login so the stream actually flows.
+            if not self.api_key and self._http is not None:
+                try:
+                    await self._login()
+                except ElegooPrinterConnectionError:
+                    self.logger.debug(
+                        "Could not acquire session for camera; "
+                        "stream may be idle without an active login"
+                    )
             if self.api_key:
                 # Preferred: ask the printer for the canonical URL.
                 try:

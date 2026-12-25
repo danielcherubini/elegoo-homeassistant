@@ -1158,20 +1158,12 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
             CONF_CAMERA_ENABLED, False
         )
 
-        # For MJPEG stream. Uses UDP transport like Lychee (which works
-        # cross-subnet with UDP). The key to Lychee's clean image is the
-        # 30s RTSP keep-alive ping plus the H.264 decoder's error concealment.
-        # Without concealment, a single dropped UDP packet corrupts the stream
-        # until the next I-frame, producing blocky artifacts.
-        #
-        # -buffer_size 32: 32-packet buffer (~1s at 30fps) to absorb cross-
-        #   subnet packet loss without the latency of a large buffer.
-        # -err_detect ignore_err: don't drop frames with minor corruption.
-        # -ec: H.264 error concealment (deblock + frame interpolation for
-        #   corrupted macroblocks), matching what Lychee's native decoder does.
+        # For MJPEG stream. Matches Lychee's RTSP handling exactly:
+        # UDP transport, no buffering, error detection ignored.
+        # Lychee also sends a 30s RTSP keep-alive ping (getParameter)
+        # to prevent the server from timing out the session.
         self._extra_ffmpeg_arguments = (
-            "-rtsp_transport udp -buffer_size 32 "
-            "-err_detect ignore_err -ec deblock+frame"
+            "-rtsp_transport udp -fflags nobuffer -err_detect ignore_err"
         )
         self._active_mjpeg_processes: set[ElegooCameraMjpeg] = set()
         self._init_video_lifecycle(self._printer_client)
