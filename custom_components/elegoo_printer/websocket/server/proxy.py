@@ -1278,6 +1278,7 @@ class ElegooPrinterServer:
                 previous = replaced[half_len:]
             else:
                 previous = current
+        previous += decoder.decode(b"", final=True)
 
         await client_response.write(previous.encode(encoding))
         await client_response.write_eof()
