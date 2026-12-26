@@ -107,13 +107,21 @@ class Jupiter2CardRegistration:
 
     async def async_register_static_path(self) -> None:
         """Register the static path for the card JS if not already registered."""
+        static_dir = _static_dir()
+        if not static_dir.exists():
+            LOGGER.error("Jupiter 2 static directory does not exist: %s", static_dir)
+            return
         try:
             await self.hass.http.async_register_static_paths(
-                [StaticPathConfig(_URL_BASE, _static_dir(), gzip=False)]
+                [StaticPathConfig(_URL_BASE, str(static_dir), cache_headers=False)]
             )
-            LOGGER.debug("Registered Jupiter 2 static path from %s", _static_dir())
+            LOGGER.info(
+                "Registered Jupiter 2 static path: %s → %s", _URL_BASE, static_dir
+            )
         except RuntimeError:
             LOGGER.debug("Jupiter 2 static path already registered")
+        except Exception:
+            LOGGER.exception("Failed to register Jupiter 2 static path")
 
     async def async_load_lovelace_resources(self) -> None:
         """Load the resources now instead of waiting for a browser to do it."""
