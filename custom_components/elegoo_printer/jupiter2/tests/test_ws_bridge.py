@@ -7,11 +7,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from homeassistant.components import frontend
+
 from custom_components.elegoo_printer import async_remove_entry, async_setup_entry
 from custom_components.elegoo_printer.api import ElegooPrinterApiClient
 from custom_components.elegoo_printer.const import DOMAIN
 from custom_components.elegoo_printer.jupiter2.client import Jupiter2Client
 from custom_components.elegoo_printer.jupiter2.const import (
+    JUPITER_SNAPSHOT_MODULE,
     JUPITER_UPLOAD_CARD_VERSION,
 )
 from custom_components.elegoo_printer.jupiter2.ws_bridge import (
@@ -54,6 +57,7 @@ def _hass(resources=None, *, mode="storage"):
     resources = resources or _Resources()
     return SimpleNamespace(
         data={
+            frontend.DATA_EXTRA_MODULE_URL: frontend.UrlManager(MagicMock(), []),
             "lovelace": SimpleNamespace(mode=mode, resources=resources),
         },
         http=SimpleNamespace(async_register_static_paths=AsyncMock()),
@@ -115,6 +119,18 @@ async def test_yaml_resources_are_not_modified():
     assert resources.items == []
 
 
+async def test_snapshot_dialog_loads_outside_lovelace_and_unloads():
+    """Device pages need the snapshot module even with YAML dashboards."""
+    hass = _hass(mode="yaml")
+    modules = hass.data[frontend.DATA_EXTRA_MODULE_URL]
+    registration = Jupiter2CardRegistration(hass)
+    await registration.async_register()
+    await registration.async_register()
+    assert modules.urls == {JUPITER_SNAPSHOT_MODULE}
+    await registration.async_unregister()
+    assert not modules.urls
+
+
 async def test_setup_entry_detects_wrapped_jupiter_client_and_awaits_card_setup():
     """The API factory returns a wrapper; its transport is the Jupiter client."""
     transport = MagicMock(spec=Jupiter2Client)
@@ -167,7 +183,7 @@ def test_manifest_loads_card_dependencies_before_entry_setup():
     manifest_path = Path(__file__).parents[2] / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
 
-    assert {"http", "lovelace"} <= set(manifest["dependencies"])
+    assert {"frontend", "http", "lovelace"} <= set(manifest["dependencies"])
 
 
 async def test_removing_last_jupiter_entry_unregisters_card():

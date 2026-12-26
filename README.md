@@ -204,6 +204,7 @@ userland and an HTTP server.
 * Live status polling (machine state, print state, layers, elapsed/remaining time, filename)
 * Resin temperature sensors (vat temp, target temp, heater state — with °C/°F conversion)
 * Live camera (RTSP stream via the printer's `/api/printer/livecamera` endpoint; TCP transport by default for cross-subnet reliability, UDP optional in printer settings)
+* Chamber Snapshot for an on-demand still from the camera
 * File upload to the printer's local storage (`jupiter2_upload` service)
 * Print history with thumbnails (`/api/history`)
 * File listing (port 80 fallback when `/api/files` is unavailable)

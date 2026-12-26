@@ -1,12 +1,12 @@
 # Jupiter 2 Support — Modification Report
 
-**Updated 26 December 2026** · [Elegoo Printer integration](../../custom_components/elegoo_printer/) · Revision `dba9323`
+**Updated 26 December 2026** · [Elegoo Printer integration](../../custom_components/elegoo_printer/)
 
 ## 1. Summary
 
 The Elegoo Jupiter 2 is a resin MSLA printer that uses the Elegoo5 HTTP/JSON
 API on port 8080. The integration supports manual setup, status polling,
-resin and heater readings, a live camera, and file upload over the LAN.
+resin and heater readings, live video, chamber snapshots and file upload over the LAN.
 The printer accepts one authenticated client at a time. A second app holding
 that session can prevent Home Assistant from connecting.
 
@@ -23,6 +23,7 @@ on this firmware.
 | File handling | Home Assistant reads temporary parts as one print file and removes them when the service finishes. | Allow temporary space for the full file. Existing `file_path` automations keep their source files. |
 | Print times | Current, Remaining and Total Print Time keep their entity IDs and now show text such as `1 hr 40 mins`. | **Update numeric automations** to read the `minutes`, `seconds` or `milliseconds` attribute. |
 | Chamber Light | The same read-only sensor now displays **On** or **Off**. | Existing on/off triggers still work. |
+| Chamber Snapshot | Opening the image entity captures a still. The refresh icon and reopening the dialog each request a new frame. | Enable **Chamber Camera** and **Chamber Snapshot**. Open the snapshot on the device page. |
 | Temperatures | The integration supplies Celsius readings. Home Assistant converts them for display. | Choose the display unit in Home Assistant. |
 | Controls | Jupiter 2 has dedicated Pause, Resume and Stop buttons with state-dependent availability. | Use the touchscreen on the tested firmware. |
 
@@ -204,7 +205,19 @@ The standard `ElegooStreamCamera` entity uses FFmpeg to convert RTSP to MJPEG.
 The Jupiter 2 setup form defaults to TCP. In a cross-subnet sample, TCP showed
 no packet loss while UDP lost about 13 packets per ten frames. UDP remains
 available for same-subnet setups. The earlier custom camera card and WebSocket
-video bridge were removed. The remaining dashboard JavaScript handles uploads.
+video bridge were removed.
+
+**Chamber Snapshot** is a separate image entity. Opening its dialog or pressing
+the refresh icon calls `homeassistant.update_entity` on that image. Automations
+can use the same action. The integration looks up this printer's Chamber Camera
+by unique ID so renaming the camera still works. Home Assistant requests one
+frame through FFmpeg and serves it through its authenticated image proxy.
+
+Until the first capture, the image state is `unknown`. A successful capture
+sets the state to its timestamp. The integration keeps one frame in memory
+and writes no image files. Status polling and thumbnail reads leave the camera
+idle. If a refresh fails, the open dialog labels the previous picture as stale
+and offers another try. The image entity clears its cached frame and timestamp.
 
 ### 2.8 File listing
 
@@ -298,16 +311,17 @@ reads the `Light` field from `/status` and exposes a read-only binary sensor.
   30 seconds respectively.
 - [`config_flow.py`](../../custom_components/elegoo_printer/config_flow.py)
   stores the selected RTSP transport at setup. `camera.py` reads it from the
-  config entry's data and falls back to UDP if absent. The shared `const.py`
-  defines the Jupiter 2 setup default of TCP.
+  config entry's data for live video and falls back to UDP if absent. For
+  Jupiter 2 stills, FFmpeg receives the transport before the RTSP input.
+  The selection comes from the entry options, then data, then the TCP default.
 
-### 3.3 Upload resource registration
+### 3.3 Frontend resource registration
 
 The original registration check examined the `ElegooPrinterApiClient`
 wrapper. The actual transport is its `client` property. Entry setup now checks
 `isinstance(client.client, Jupiter2Client)` and awaits card setup.
 [`manifest.json`](../../custom_components/elegoo_printer/manifest.json)
-declares `http` and `lovelace` alongside `ffmpeg` and `file_upload`.
+declares `frontend`, `http` and `lovelace` alongside `ffmpeg` and `file_upload`.
 
 Despite its historical name,
 [`ws_bridge.py`](../../custom_components/elegoo_printer/jupiter2/ws_bridge.py)
@@ -318,8 +332,14 @@ the module by matching its path without the version query. The current URL is
 `/elegoo/jupiter2-upload-card.js?v=1.1.0`. The version in this URL identifies
 the card JavaScript and is independent of the integration release number.
 
-The resource survives integration reloads. Deleting a Jupiter 2 entry removes
-the shared resource only when no other enabled Jupiter 2 entry remains.
+The snapshot dialog uses `custom_ui_more_info` on the image entity. The
+integration registers `/elegoo/jupiter2-snapshot.js?v=1.0.0` with the frontend
+so it can load on device pages and with YAML dashboards. Restart Home Assistant
+after installing the update and reload the browser tab. No card YAML is needed
+for snapshots.
+
+Both resources survive integration reloads. Deleting a Jupiter 2 entry removes
+the shared resources only when no other enabled Jupiter 2 entry remains.
 Home Assistant can retain the static route until restart. Resource registration
 errors are logged and do not prevent the printer from being set up.
 The card shows transfer results inline. The upload flow no longer logs every
@@ -479,6 +499,7 @@ require a numeric sensor state can no longer use these text states directly.
 | Resume Print | Available when print status is paused |
 | Stop Print | Available when machine status is printing or print status is paused |
 | Camera | Standard resin camera entity using FFmpeg. Setup chooses the initial enabled state. |
+| Chamber Snapshot | Jupiter 2 image entity with the same initial enabled setting as the camera. Open it, refresh or reopen to capture one frame. |
 | History and thumbnails | The client caches historical tasks and their embedded thumbnails. The V1 image platform skips cover images and the current thumbnail method returns `None`. There is no separate Jupiter 2 print-history sensor. |
 | Printer files | Listing and deletion exist as client methods. The CC2 file selector and cleanup service do not apply to this printer. |
 
@@ -512,6 +533,8 @@ browser upload and sensor changes were checked separately.
 | --- | --- |
 | Live Home Assistant dashboard | The earlier `1.0.0` resource was served, but an existing tab reported a missing custom element. A fresh dashboard tab loaded the element and rendered a manual-card preview with the correct config entry ID. |
 | Isolated Chrome with mock Home Assistant calls | **11 checks passed** on the `1.1.0` card, including file selection across state updates, empty-file rejection, renaming, optional start, error feedback, part ordering and cleanup before service dispatch. |
+| Snapshot dialog in isolated Chrome | **8 checks passed** with simulated Home Assistant calls. Opening, refreshing and reopening requested new pictures. Ordinary updates and elapsed time left the picture unchanged. Stale replies were ignored and failed requests could be retried. |
+| Local snapshot capture | Two Home Assistant entity updates produced two distinct JPEGs using synthetic FFmpeg input. Four reads through the image proxy returned the expected frames with only two captures. |
 | Local HTTP transfer | The real Home Assistant file upload handler received **100 MiB + 7 bytes** in three parts. A simulated printer received twenty 5 MiB chunks and a final seven bytes. The whole-file checksum matched and **zero temporary files remained**. |
 | Local entity check | With the previous suggested unit of minutes still saved, elapsed 2,400 seconds and remaining 6,000 seconds displayed as `40 mins`, `1 hr 40 mins` and `2 hrs 20 mins` total. The remaining `minutes` attribute was 100. |
 
@@ -530,8 +553,8 @@ make lint
 make test
 ```
 
-Formatting and lint passed. The full suite reported **1,298 passed, 12 warnings**
-and no failures. The **105 Jupiter 2 tests** below are included in that total.
+Formatting and lint passed. The full suite reported **1,309 passed, 12 warnings**
+and no failures. The **116 Jupiter 2 tests** below are included in that total.
 
 | Module in `jupiter2/tests/` | Tests | Scope |
 | --- | ---: | --- |
@@ -540,7 +563,8 @@ and no failures. The **105 Jupiter 2 tests** below are included in that total.
 | `test_discovery.py` | 7 | Directed discovery, missing camera, unreachable host, invalid responses and list conversion |
 | `test_upload.py` | 8 | Single and multiple chunks, headers, empty or missing files, failed completion, HTTP errors and abort |
 | `test_upload_service.py` | 16 | File selection, source validation, byte order, checksum, cleanup on success, rejection and cancellation, optional print start and preserved host files |
-| `test_ws_bridge.py` | 7 | Resource registration, version updates, YAML mode, manifest dependencies, transport detection and removal with one or multiple entries |
+| `test_snapshot.py` | 10 | On-demand capture, camera renames, RTSP transport, live viewers, concurrent reads, errors, retry and printer selection |
+| `test_ws_bridge.py` | 8 | Upload and snapshot registration, version updates, YAML mode, manifest dependencies, transport detection and removal with one or multiple entries |
 
 ## 7. Known limitations and remaining verification
 
@@ -555,6 +579,8 @@ and no failures. The **105 Jupiter 2 tests** below are included in that total.
   activation. The current implementation polls HTTP. The observed WebSocket
   endpoint `ws://<printer-ip>:8081/state/updates?api_key=…` remains a possible
   way to reduce status latency.
+- **Snapshot follow-up.** Verify open, refresh and reopen on a live Home Assistant
+  device page with a physical Jupiter 2, including while a live viewer is active.
 - **Hardware follow-up.** Verify the current upload card with a large sliced
   file on a physical printer, confirm that only one file appears, and check
   temporary storage afterward. Validate file deletion only with a disposable
@@ -572,24 +598,25 @@ Paths in the first two tables are relative to
 | `__init__.py`, `const.py`, `types.py` | Package exports, endpoints, timeouts, card URL and version, protocol payload types |
 | `discovery.py`, `client.py`, `models.py` | Directed discovery, authenticated session, status polling, controls and mapping |
 | `upload.py` | Whole-file checksum, part reads and chunked transfer |
-| `ws_bridge.py`, `static/jupiter2-upload-card.js` | Static serving, Lovelace registration and browser file picker |
-| `tests/__init__.py` and the six modules in section 6.3 | Automated Jupiter 2 coverage |
+| `ws_bridge.py`, `static/jupiter2-upload-card.js` | Static serving, frontend and Lovelace registration, browser file picker |
+| `static/jupiter2-snapshot.js` | Snapshot dialog, refresh button, capture time and retry messages |
+| `tests/__init__.py` and the seven modules in section 6.3 | Automated Jupiter 2 coverage |
 
 ### 8.2 Shared integration files
 
 | Files | Change |
 | --- | --- |
 | `__init__.py`, `services.yaml`, `tests/test_services.py` | Card lifecycle, service registration, file selector, host path support and start handling |
-| `manifest.json` | Load HTTP and Lovelace dependencies before card registration |
+| `manifest.json` | Load HTTP, frontend and Lovelace dependencies before resource registration |
 | `api.py`, `config_flow.py`, `const.py`, `entity.py` | Client selection, connection checks, IP and RTSP options, device URL |
 | `sdcp/models/enums.py`, `sdcp/models/printer.py`, `sdcp/models/status.py` | HTTP transport, resin classification, vat heater capability and light state |
 | `definitions.py`, `sensor.py`, `binary_sensor.py`, `button.py` | Print durations, numeric attributes, light status and dedicated controls |
-| `camera.py` | FFmpeg RTSP transport selection |
+| `camera.py`, `image.py` | FFmpeg RTSP transport selection, on-demand image entity and in-memory frame |
 | `translations/*.json` | Jupiter 2 setup and options keys across 19 locales |
 
 ### 8.3 Project files and supporting material
 
 - [`pyproject.toml`](../../pyproject.toml) includes lint settings for the Jupiter 2 tests.
-- [README](../../README.md) covers integration setup and uploading from a computer.
+- [README](../../README.md) covers setup, chamber snapshots and uploading from a computer.
 - [Connectivity research](../research/elegoo-jupiter-2-connectivity.md) records
   protocol findings and earlier hypotheses.
