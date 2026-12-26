@@ -1,5 +1,8 @@
 // Home Assistant mounts this control in the Chamber Snapshot entity dialog.
 const SNAPSHOT_TAG = "elegoo-jupiter2-snapshot";
+const MAX_ZOOM = 4;
+const ZOOM_STEP = 0.5;
+const CENTER = { x: 0, y: 0 };
 
 if (!customElements.get(SNAPSHOT_TAG)) {
   class JupiterChamberSnapshot extends HTMLElement {
@@ -12,21 +15,31 @@ if (!customElements.get(SNAPSHOT_TAG)) {
           #frame {
             display: grid;
             place-items: center;
-            aspect-ratio: 16 / 9;
+            position: relative;
+            margin-inline: auto;
+            aspect-ratio: var(--ratio, 16 / 9);
+            max-width: calc(var(--more-info-media-max-height, 60vh) * var(--ratio, 1.7778));
             border-radius: 10px;
             overflow: hidden;
             background: var(--secondary-background-color);
             color: var(--secondary-text-color);
           }
+          #frame.ready { touch-action: none; user-select: none; }
+          #frame.zoomed { cursor: grab; }
+          #frame.zoomed:active { cursor: grabbing; }
           img {
-            display: block;
+            position: absolute;
+            inset: 0;
             width: 100%;
-            max-height: var(--more-info-media-max-height, 60vh);
-            object-fit: contain;
+            height: 100%;
+            pointer-events: none;
           }
-          footer { display: flex; gap: 12px; align-items: center; margin-top: 8px; }
-          #status { flex: 1; font-size: 14px; color: var(--secondary-text-color); }
+          footer, #tools, #zoom { display: flex; align-items: center; }
+          footer { gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+          #status { flex: 1 1 155px; font-size: 14px; color: var(--secondary-text-color); }
           #status.error { color: var(--error-color); }
+          #tools { flex: 1 0 auto; gap: 12px; justify-content: space-between; }
+          #zoom { border-radius: 22px; background: var(--secondary-background-color); }
           button {
             display: grid;
             place-items: center;
@@ -38,22 +51,63 @@ if (!customElements.get(SNAPSHOT_TAG)) {
             background: var(--secondary-background-color);
             cursor: pointer;
           }
-          button:disabled { opacity: 0.5; cursor: wait; }
+          #reset {
+            width: 60px;
+            font: inherit;
+            font-size: 14px;
+            font-variant-numeric: tabular-nums;
+            border-radius: 8px;
+          }
+          button:disabled { opacity: 0.5; cursor: default; }
+          #refresh:disabled { cursor: wait; }
           button:hover:enabled { background: var(--divider-color); }
         </style>
         <div id="frame"><ha-icon icon="mdi:camera-outline"></ha-icon></div>
         <footer>
           <span id="status" role="status"></span>
-          <button type="button" title="Refresh snapshot" aria-label="Refresh snapshot">
-            <ha-icon icon="mdi:refresh"></ha-icon>
-          </button>
+          <div id="tools">
+            <div id="zoom" role="group" aria-label="Snapshot zoom">
+              <button id="out" type="button" title="Zoom out" aria-label="Zoom out" disabled>
+                <ha-icon icon="mdi:minus"></ha-icon>
+              </button>
+              <button id="reset" type="button" title="Reset zoom" aria-label="Reset zoom" disabled>100%</button>
+              <button id="in" type="button" title="Zoom in" aria-label="Zoom in" disabled>
+                <ha-icon icon="mdi:plus"></ha-icon>
+              </button>
+            </div>
+            <button id="refresh" type="button" title="Refresh snapshot" aria-label="Refresh snapshot">
+              <ha-icon icon="mdi:refresh"></ha-icon>
+            </button>
+          </div>
         </footer>
       `;
       this._frame = root.getElementById("frame");
       this._placeholder = this._frame.firstElementChild;
       this._status = root.getElementById("status");
-      this._button = root.querySelector("button");
+      this._button = root.getElementById("refresh");
       this._button.addEventListener("click", () => this._capture());
+      this._zoomIn = root.getElementById("in");
+      this._zoomOut = root.getElementById("out");
+      this._resetZoom = root.getElementById("reset");
+      this._zoomIn.addEventListener("click", () => this._setView(this._zoom + ZOOM_STEP));
+      this._zoomOut.addEventListener("click", () => this._setView(this._zoom - ZOOM_STEP));
+      this._resetZoom.addEventListener("click", () => this._setView(1));
+      this._pointers = new Map();
+      this._frame.addEventListener("pointerdown", (event) => {
+        if (!this._url || event.button !== 0 || this._pointers.size >= 2) return;
+        this._frame.setPointerCapture(event.pointerId);
+        this._pointers.set(event.pointerId, event);
+      });
+      this._frame.addEventListener("pointermove", (event) => this._move(event));
+      this._frame.addEventListener("lostpointercapture", (event) => {
+        this._pointers.delete(event.pointerId);
+      });
+      this._frame.addEventListener("wheel", (event) => {
+        if (!this._url || !event.deltaY) return;
+        event.preventDefault();
+        const factor = event.deltaMode === 0 ? 0.002 : 0.1;
+        this._setView(this._zoom * Math.exp(-event.deltaY * factor), this._point(event));
+      }, { passive: false });
     }
 
     connectedCallback() {
@@ -99,7 +153,54 @@ if (!customElements.get(SNAPSHOT_TAG)) {
       this._entityId = null;
       if (this._url) URL.revokeObjectURL(this._url);
       this._url = null;
+      this._pointers.clear();
+      this._zoom = 1;
+      this._offset = CENTER;
+      this._frame.className = "";
+      this._frame.style.removeProperty("--ratio");
       this._frame.replaceChildren(this._placeholder);
+      this._setView(1);
+    }
+
+    // Use fractions of the image dimensions, with the origin at its center.
+    // The same offsets work when the dialog resizes or the frame is replaced.
+    _point(first, second = first) {
+      const rect = this._frame.getBoundingClientRect();
+      return {
+        x: ((first.clientX + second.clientX) / 2 - rect.left) / rect.width - 0.5,
+        y: ((first.clientY + second.clientY) / 2 - rect.top) / rect.height - 0.5,
+        distance: Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY),
+      };
+    }
+
+    _move(event) {
+      if (!this._pointers.has(event.pointerId)) return;
+      const start = this._point(...this._pointers.values());
+      this._pointers.set(event.pointerId, event);
+      const end = this._point(...this._pointers.values());
+      const factor = start.distance ? end.distance / start.distance : 1;
+      this._setView(this._zoom * factor, start, end);
+    }
+
+    _setView(scale, from = CENTER, to = from) {
+      const zoom = Math.min(MAX_ZOOM, Math.max(1, scale));
+      const ratio = zoom / this._zoom;
+      // Keep the point under the pointer stationary while zooming. Stop at
+      // the photo edges so dragging cannot expose empty space.
+      const limit = (zoom - 1) / 2;
+      const clamp = (value) => Math.max(-limit, Math.min(limit, value));
+      const x = clamp(to.x + (this._offset.x - from.x) * ratio);
+      const y = clamp(to.y + (this._offset.y - from.y) * ratio);
+      this._offset = { x, y };
+      this._zoom = zoom;
+      this._zoomIn.disabled = !this._url || zoom === MAX_ZOOM;
+      this._zoomOut.disabled = this._resetZoom.disabled = zoom === 1;
+      this._resetZoom.textContent = Math.round(zoom * 100) + "%";
+      this._frame.classList.toggle("zoomed", zoom > 1);
+      if (this._url) {
+        this._frame.firstElementChild.style.transform =
+          `translate(${x * 100}%, ${y * 100}%) scale(${zoom})`;
+      }
     }
 
     async _capture() {
@@ -135,6 +236,9 @@ if (!customElements.get(SNAPSHOT_TAG)) {
         if (this._url) URL.revokeObjectURL(this._url);
         this._url = url;
         url = null;
+        this._frame.style.setProperty("--ratio", image.naturalWidth / image.naturalHeight);
+        this._frame.classList.add("ready");
+        this._setView(this._zoom);
         this._status.textContent = "Captured " + new Date().toLocaleTimeString();
         this.dispatchEvent(new CustomEvent("media-size-changed", {
           bubbles: true, composed: true,

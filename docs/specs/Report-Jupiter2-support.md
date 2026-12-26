@@ -213,6 +213,13 @@ can use the same action. The integration looks up this printer's Chamber Camera
 by unique ID so renaming the camera still works. Home Assistant requests one
 frame through FFmpeg and serves it through its authenticated image proxy.
 
+Use **+** and **−** to zoom from 1× to 4× in steps of 0.5×.
+The mouse wheel and pinch gestures zoom around the
+pointer or fingers. Drag to inspect a different part of the image and press
+the percentage to fit the entire picture again. Zooming and panning happen
+in the browser without requesting a frame. Refresh keeps the current view
+for comparison. Reopening the dialog starts at 100%.
+
 Until the first capture, the image state is `unknown`. A successful capture
 sets the state to its timestamp. The integration keeps one frame in memory
 and writes no image files. Status polling and thumbnail reads leave the camera
@@ -333,7 +340,7 @@ the module by matching its path without the version query. The current URL is
 the card JavaScript and is independent of the integration release number.
 
 The snapshot dialog uses `custom_ui_more_info` on the image entity. The
-integration registers `/elegoo/jupiter2-snapshot.js?v=1.0.0` with the frontend
+integration registers `/elegoo/jupiter2-snapshot.js?v=1.1.0` with the frontend
 so it can load on device pages and with YAML dashboards. Restart Home Assistant
 after installing the update and reload the browser tab. No card YAML is needed
 for snapshots.
@@ -533,7 +540,7 @@ browser upload and sensor changes were checked separately.
 | --- | --- |
 | Live Home Assistant dashboard | The earlier `1.0.0` resource was served, but an existing tab reported a missing custom element. A fresh dashboard tab loaded the element and rendered a manual-card preview with the correct config entry ID. |
 | Isolated Chrome with mock Home Assistant calls | **11 checks passed** on the `1.1.0` card, including file selection across state updates, empty-file rejection, renaming, optional start, error feedback, part ordering and cleanup before service dispatch. |
-| Snapshot dialog in isolated Chrome | **8 checks passed** with simulated Home Assistant calls. Opening, refreshing and reopening requested new pictures. Ordinary updates and elapsed time left the picture unchanged. Stale replies were ignored and failed requests could be retried. |
+| Snapshot dialog in isolated Chrome | **15 checks passed** with simulated Home Assistant calls. Eight covered capture, refresh, reopen, idle behavior, stale responses and retries. Seven covered zoom buttons and limits, panning, reset, wheel and pinch gestures, refresh behavior and a 280 px viewport. Zooming did not request another frame. |
 | Local snapshot capture | Two Home Assistant entity updates produced two distinct JPEGs using synthetic FFmpeg input. Four reads through the image proxy returned the expected frames with only two captures. |
 | Local HTTP transfer | The real Home Assistant file upload handler received **100 MiB + 7 bytes** in three parts. A simulated printer received twenty 5 MiB chunks and a final seven bytes. The whole-file checksum matched and **zero temporary files remained**. |
 | Local entity check | With the previous suggested unit of minutes still saved, elapsed 2,400 seconds and remaining 6,000 seconds displayed as `40 mins`, `1 hr 40 mins` and `2 hrs 20 mins` total. The remaining `minutes` attribute was 100. |
@@ -599,7 +606,7 @@ Paths in the first two tables are relative to
 | `discovery.py`, `client.py`, `models.py` | Directed discovery, authenticated session, status polling, controls and mapping |
 | `upload.py` | Whole-file checksum, part reads and chunked transfer |
 | `ws_bridge.py`, `static/jupiter2-upload-card.js` | Static serving, frontend and Lovelace registration, browser file picker |
-| `static/jupiter2-snapshot.js` | Snapshot dialog, refresh button, capture time and retry messages |
+| `static/jupiter2-snapshot.js` | Snapshot dialog, zoom and pan, refresh button, capture time and retry messages |
 | `tests/__init__.py` and the seven modules in section 6.3 | Automated Jupiter 2 coverage |
 
 ### 8.2 Shared integration files
