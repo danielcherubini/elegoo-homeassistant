@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from custom_components.elegoo_printer.jupiter2.models import (
     JUPITER5_CURRENT_COPY_FILE,
     JUPITER5_CURRENT_DEVICE_SELF_CHECK,
@@ -272,8 +270,13 @@ class TestTemperatureMapping:
         assert result.temp_of_uvled == 29.0
         assert result.heat_status == 1
 
-    def test_celsius_to_fahrenheit(self):
-        """API sends raw Celsius; IsFahrenheit=1 → convert to Fahrenheit."""
+    def test_fahrenheit_flag_ignored(self):
+        """
+        IsFahrenheit=1 is the printer's display preference.
+
+        API always sends raw Celsius. We report Celsius to HA and let
+        HA convert for the user.
+        """
         info = _make_status_info(0)
         status = _make_status_resp(
             {
@@ -286,9 +289,9 @@ class TestTemperatureMapping:
             }
         )
         result = JupiterStatusMapper.map_status(info, status)
-        assert result.temp_of_tank == pytest.approx(84.2, abs=0.1)
-        assert result.temp_target_tank == pytest.approx(86.0, abs=0.1)
-        assert result.temp_of_uvled == pytest.approx(84.2, abs=0.1)
+        assert result.temp_of_tank == 29.0
+        assert result.temp_target_tank == 30.0
+        assert result.temp_of_uvled == 29.0
         assert result.heat_status == 1
 
     def test_no_temps(self):
