@@ -6,7 +6,7 @@ The WebSocket RTSP bridge was removed in favor of the standard HA camera entity
 1. Serving the upload card JS as a static file (via async_register_static_paths).
 2. Registering the card as a Lovelace resource (not add_extra_js_url) so it
    appears in Settings → Dashboards → Resources, following the ha-bambulab
-   pattern. The resource is versioned (?v=1.0.0) for cache-busting.
+   pattern. The resource URL is versioned for cache-busting.
 
 Lifecycle:
 - async_register() is called from async_setup_entry when the client is a

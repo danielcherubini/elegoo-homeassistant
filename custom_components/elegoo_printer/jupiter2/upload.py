@@ -44,26 +44,42 @@ CHUNK_TIMEOUT = aiohttp.ClientTimeout(
 HTTP_OK = 200
 
 
-def _md5_and_size_of_file(path: str) -> tuple[str, int]:
-    """
-    Compute the MD5 and size of a local file, reading in chunks.
-
-    Blocking: run in an executor.
-    """
+def _inspect_upload(paths: list[Path]) -> tuple[str, int, list[tuple[Path, int]]]:
+    """Hash parts in order as one file without making a second copy on disk."""
     digest = hashlib.md5(usedforsecurity=False)
     size = 0
-    with Path(path).open("rb") as fh:
-        while chunk := fh.read(JUPITER_UPLOAD_CHUNK_SIZE):
-            digest.update(chunk)
-            size += len(chunk)
-    return digest.hexdigest(), size
+    parts = []
+    for path in paths:
+        if not path.is_file():
+            msg = f"File not found: {path}"
+            raise ElegooPrinterConnectionError(msg)
+        with path.open("rb") as fh:
+            while chunk := fh.read(JUPITER_UPLOAD_CHUNK_SIZE):
+                digest.update(chunk)
+                size += len(chunk)
+            parts.append((path, fh.tell()))
+    return digest.hexdigest(), size, parts
 
 
-def _read_chunk_blocking(path: str, offset: int, size: int) -> bytes:
-    """Read one chunk from the local file. Blocking: run in an executor."""
-    with Path(path).open("rb") as fh:
-        fh.seek(offset)
-        return fh.read(size)
+def _read_chunk_blocking(
+    parts: list[tuple[Path, int]], offset: int, size: int
+) -> bytes:
+    """Read a printer chunk, including bytes from the next part if needed."""
+    chunks = []
+    for path, length in parts:
+        if offset >= length:
+            offset -= length
+            continue
+        with path.open("rb") as fh:
+            fh.seek(offset)
+            chunk = fh.read(min(size, length - offset))
+        chunks.append(chunk)
+        size -= len(chunk)
+        if not size:
+            return b"".join(chunks)
+        offset = 0
+    msg = "The print file changed during upload"
+    raise ElegooPrinterConnectionError(msg)
 
 
 async def _upload_start(
@@ -105,9 +121,10 @@ async def upload_file(  # noqa: PLR0913
     session: aiohttp.ClientSession,
     base_url: str,
     api_key: str,
-    path: str,
+    path: str | list[Path],
     filename: str,
     *,
+    expected_size: int | None = None,
     on_progress: Callable[[int, int], Any] | None = None,
 ) -> int:
     """
@@ -117,8 +134,9 @@ async def upload_file(  # noqa: PLR0913
         session: The shared aiohttp session (from async_get_clientsession).
         base_url: The printer's HTTP base (http://<ip>:8080).
         api_key: The session api key from /login.
-        path: The local file path to upload.
+        path: One local path or an ordered list of temporary upload parts.
         filename: The name to use on the printer (with extension).
+        expected_size: Original file size reported by the browser, in bytes.
         on_progress: Optional callable(bytes_sent, total_bytes) for progress.
 
     Returns:
@@ -128,13 +146,13 @@ async def upload_file(  # noqa: PLR0913
         ElegooPrinterConnectionError: on any failure.
 
     """
-    if not Path(path).is_file():
-        msg = f"File not found: {path}"
-        raise ElegooPrinterConnectionError(msg)
-
-    md5, size = await asyncio.get_running_loop().run_in_executor(
-        None, _md5_and_size_of_file, path
+    paths = [Path(path)] if isinstance(path, str) else path
+    md5, size, parts = await asyncio.get_running_loop().run_in_executor(
+        None, _inspect_upload, paths
     )
+    if expected_size is not None and size != expected_size:
+        msg = f"Incomplete upload: received {size} of {expected_size} bytes"
+        raise ElegooPrinterConnectionError(msg)
     if size == 0:
         msg = f"Refusing to upload {filename}: the file is empty"
         raise ElegooPrinterConnectionError(msg)
@@ -148,7 +166,11 @@ async def upload_file(  # noqa: PLR0913
         for chunk_index in range(1, total_chunks + 1):
             offset = (chunk_index - 1) * JUPITER_UPLOAD_CHUNK_SIZE
             chunk = await asyncio.get_running_loop().run_in_executor(
-                None, _read_chunk_blocking, path, offset, JUPITER_UPLOAD_CHUNK_SIZE
+                None,
+                _read_chunk_blocking,
+                parts,
+                offset,
+                min(JUPITER_UPLOAD_CHUNK_SIZE, size - offset),
             )
 
             form = aiohttp.FormData()

@@ -1,307 +1,224 @@
 /**
- * Jupiter 2 Upload Card
- * 
- * Custom Lovelace card for uploading files to Jupiter 2 printers.
- * Served by the elegoo_printer integration at /elegoo/jupiter2-upload-card.js
- * 
- * Setup:
- * The integration installs the JavaScript resource automatically. Add the card
- * to Lovelace with:
- *    type: custom:jupiter2-upload-card
- *    entry_id: "abc123..."  # From Settings → Devices & Services → Elegoo Printer → your J2
- * 
- * Usage:
- * - Enter file path (local to HA, e.g. /config/www/print.goo)
- * - Optional: filename override
- * - Optional: start print after upload
- * - Click Upload
+ * Lovelace card for the elegoo_printer.jupiter2_upload service.
+ * type: custom:jupiter2-upload-card
+ * entry_id: "your Jupiter 2 config entry ID"
  */
-
 const J2_UPLOAD_CARD_TAG = "jupiter2-upload-card";
+// Keep each request below Home Assistant's 100 MiB file upload limit.
+const J2_PART_SIZE = 50 * 1024 * 1024;
+// These responses mean Home Assistant rejected the call before dispatch.
+const J2_REJECTED = new Set([
+  "invalid_format", "not_found", "service_validation_error", "unauthorized", "unknown_command",
+]);
 
 if (!customElements.get(J2_UPLOAD_CARD_TAG)) {
   class Jupiter2UploadCard extends HTMLElement {
     constructor() {
       super();
-      this.attachShadow({ mode: "open" });
-      this._config = {};
-    }
-
-    setConfig(config) {
-      if (!config.entry_id) {
-        throw new Error("entry_id is required");
-      }
-      this._config = {
-        ...config,
-        printer_name: config.printer_name || "Jupiter 2",
-      };
-    }
-
-    getCardSize() {
-      return 4;
-    }
-
-    set hass(value) {
-      this._hass = value;
-      this._render();
-    }
-
-    _render() {
-      if (!this._hass) return;
-
-      this.shadowRoot.innerHTML = `
+      const root = this.attachShadow({ mode: "open" });
+      root.innerHTML = `
         <style>
-          :host {
-            display: block;
-            padding: 16px;
-          }
-          ha-card {
-            margin: 0;
-          }
-          .header {
+          :host { display: block; }
+          ha-card { padding: 16px; }
+          h3 {
             display: flex;
             align-items: center;
             gap: 8px;
-            margin-bottom: 16px;
-          }
-          .header h3 {
-            margin: 0;
-            font-size: 16px;
-            font-weight: 600;
-          }
-          .field {
-            margin-bottom: 12px;
-          }
-          .field label {
-            display: block;
-            margin-bottom: 4px;
-            font-size: 13px;
-            color: var(--secondary-text-color);
-          }
-          .field input[type="text"] {
-            width: 100%;
-            padding: 8px 12px;
-            border: 1px solid var(--divider-color);
-            border-radius: 4px;
-            font-size: 14px;
-            box-sizing: border-box;
-          }
-          .field input[type="text"]:focus {
-            outline: none;
-            border-color: var(--primary-color);
-          }
-          .checkbox-row {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            margin-bottom: 16px;
-          }
-          .checkbox-row label {
-            font-size: 14px;
-            cursor: pointer;
-          }
-          .btn-row {
-            display: flex;
-            gap: 8px;
-          }
-          .btn {
-            flex: 1;
-            padding: 12px 16px;
-            border: none;
-            border-radius: 4px;
-            font-size: 14px;
+            margin: 0 0 16px;
+            font-size: 17px;
             font-weight: 500;
-            cursor: pointer;
-            transition: background 0.2s;
+            overflow-wrap: anywhere;
           }
-          .btn-primary {
-            background: var(--primary-color);
-            color: white;
+          fieldset {
+            display: grid;
+            gap: 14px;
+            min-width: 0;
+            padding: 0;
+            margin: 0;
+            border: 0;
           }
-          .btn-primary:hover {
-            background: var(--primary-color, #03a9f4);
-            filter: brightness(1.1);
+          label { display: block; font-size: 14px; }
+          input, button {
+            color: inherit;
+            font: inherit;
+            accent-color: var(--primary-color);
           }
-          .btn-primary:disabled {
-            background: var(--divider-color);
-            cursor: not-allowed;
+          input[type=file], input[type=text] {
+            display: block;
+            width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
+            margin-top: 6px;
+            background: transparent;
+            border: 1px solid var(--divider-color);
+            border-radius: 8px;
           }
-          .btn-secondary {
+          input[type=text] { padding: 11px 12px; }
+          input[type=file] { padding: 4px; text-overflow: ellipsis; }
+          input::placeholder { color: var(--secondary-text-color); }
+          button, input::file-selector-button {
+            border: 0;
+            border-radius: 6px;
+            padding: 9px 16px;
             background: var(--secondary-background-color);
             color: var(--primary-text-color);
+            cursor: pointer;
+            font: inherit;
+            font-weight: 500;
           }
-          .btn-secondary:hover {
-            background: var(--divider-color);
+          input::file-selector-button { margin-inline-end: 10px; }
+          button:disabled, fieldset:disabled { opacity: 0.6; cursor: default; }
+          .row { display: flex; align-items: center; gap: 8px; }
+          #upload-btn {
+            flex: 1;
+            color: var(--text-primary-color, white);
+            background: var(--primary-color);
           }
-          .status {
+          #status { overflow-wrap: anywhere; font-size: 14px; }
+          #status:not(:empty) { margin-top: 12px; }
+          .error { color: var(--error-color); }
+          .success { color: var(--success-color); }
+          progress {
             margin-top: 12px;
-            padding: 8px 12px;
-            border-radius: 4px;
-            font-size: 13px;
-            display: none;
-          }
-          .status-info {
-            background: var(--primary-color);
-            color: white;
-            display: block;
-          }
-          .status-success {
-            background: #4caf50;
-            color: white;
-            display: block;
-          }
-          .status-error {
-            background: #f44336;
-            color: white;
-            display: block;
-          }
-          .progress {
-            margin-top: 8px;
-            height: 4px;
-            background: var(--divider-color);
-            border-radius: 2px;
-            overflow: hidden;
-            display: none;
-          }
-          .progress-bar {
-            height: 100%;
-            background: var(--primary-color);
-            width: 0%;
-            transition: width 0.3s;
+            width: 100%;
+            height: 6px;
+            accent-color: var(--primary-color);
           }
         </style>
         <ha-card>
-          <div class="header">
-            <ha-icon icon="mdi:cloud-upload"></ha-icon>
-            <h3>Upload to ${this._config.printer_name}</h3>
-          </div>
-          
-          <div class="field">
-            <label for="file-path">File Path (on HA)</label>
-            <input 
-              type="text" 
-              id="file-path" 
-              placeholder="/config/www/print.goo"
-              value="${this._lastFilePath || ''}"
-            />
-          </div>
-          
-          <div class="field">
-            <label for="filename">Filename (optional)</label>
-            <input 
-              type="text" 
-              id="filename" 
-              placeholder="print.goo"
-              value="${this._lastFilename || ''}"
-            />
-          </div>
-          
-          <div class="checkbox-row">
-            <input 
-              type="checkbox" 
-              id="start-after"
-              ${this._lastStartAfter ? "checked" : ""}
-            />
-            <label for="start-after">Start print after upload</label>
-          </div>
-          
-          <div class="btn-row">
-            <button class="btn btn-primary" id="upload-btn">Upload</button>
-            <button class="btn btn-secondary" id="clear-btn">Clear</button>
-          </div>
-          
-          <div class="progress" id="progress">
-            <div class="progress-bar" id="progress-bar"></div>
-          </div>
-          
-          <div class="status" id="status"></div>
+          <h3><ha-icon icon="mdi:upload"></ha-icon><span id="title"></span></h3>
+          <fieldset>
+            <label>Print file
+              <input type="file" id="file" accept=".goo,.ctb" />
+            </label>
+            <label>Filename on printer (optional)
+              <input type="text" id="filename" placeholder="Use original filename" />
+            </label>
+            <label class="row">
+              <input type="checkbox" id="start-after" />
+              Start print after upload
+            </label>
+            <div class="row">
+              <button type="button" id="upload-btn" disabled>Upload</button>
+              <button type="button" id="clear-btn">Clear</button>
+            </div>
+          </fieldset>
+          <progress hidden aria-label="Uploading print file"></progress>
+          <div id="status" role="status"></div>
         </ha-card>
       `;
 
-      // Attach event listeners
-      const uploadBtn = this.shadowRoot.getElementById("upload-btn");
-      const clearBtn = this.shadowRoot.getElementById("clear-btn");
-      const filePathInput = this.shadowRoot.getElementById("file-path");
-      const filenameInput = this.shadowRoot.getElementById("filename");
-      const startAfterCheckbox = this.shadowRoot.getElementById("start-after");
+      this._fields = root.querySelector("fieldset");
+      this._file = root.getElementById("file");
+      this._filename = root.getElementById("filename");
+      this._start = root.getElementById("start-after");
+      this._upload = root.getElementById("upload-btn");
+      this._progress = root.querySelector("progress");
+      this._status = root.getElementById("status");
+      this._file.addEventListener("change", () => this._selectionChanged());
+      this._upload.addEventListener("click", () => this._handleUpload());
+      root.getElementById("clear-btn").addEventListener("click", () => {
+        this._file.value = "";
+        this._selectionChanged();
+      });
+    }
 
-      // Persist last values
-      filePathInput.addEventListener("change", () => {
-        this._lastFilePath = filePathInput.value;
-      });
-      filenameInput.addEventListener("change", () => {
-        this._lastFilename = filenameInput.value;
-      });
-      startAfterCheckbox.addEventListener("change", () => {
-        this._lastStartAfter = startAfterCheckbox.checked;
-      });
+    setConfig(config) {
+      if (!config.entry_id) throw new Error("entry_id is required");
+      this._entryId = config.entry_id;
+      this.shadowRoot.getElementById("title").textContent =
+        "Upload to " + (config.printer_name || "Jupiter 2");
+    }
 
-      uploadBtn.addEventListener("click", () => this._handleUpload());
-      clearBtn.addEventListener("click", () => {
-        filePathInput.value = "";
-        filenameInput.value = "";
-        startAfterCheckbox.checked = false;
-        this._lastFilePath = "";
-        this._lastFilename = "";
-        this._lastStartAfter = false;
-        this._showStatus("", "");
+    set hass(value) {
+      // Replacing the file input on a state update would lose the selection.
+      this._hass = value;
+    }
+
+    getCardSize() {
+      return 6;
+    }
+
+    _selectionChanged() {
+      const file = this._file.files[0];
+      this._filename.value = "";
+      this._filename.placeholder = file?.name || "Use original filename";
+      this._start.checked = false;
+      this._upload.disabled = !file?.size;
+      this._showStatus(file && !file.size ? "The selected file is empty." : "", "error");
+    }
+
+    async _uploadPart(file, offset) {
+      const body = new FormData();
+      body.append("file", file.slice(offset, offset + J2_PART_SIZE), file.name);
+      const result = await this._hass.fetchWithAuth("/api/file_upload", {
+        method: "POST",
+        body,
       });
+      if (!result.ok) {
+        throw new Error("Home Assistant rejected the upload (HTTP " + result.status + ").");
+      }
+      const { file_id } = await result.json();
+      if (!file_id) throw new Error("Home Assistant did not return a file ID.");
+      return file_id;
     }
 
     async _handleUpload() {
-      const filePath = this.shadowRoot.getElementById("file-path").value.trim();
-      const filename = this.shadowRoot.getElementById("filename").value.trim();
-      const startAfter = this.shadowRoot.getElementById("start-after").checked;
-      const uploadBtn = this.shadowRoot.getElementById("upload-btn");
-      const progress = this.shadowRoot.getElementById("progress");
-      const progressBar = this.shadowRoot.getElementById("progress-bar");
+      const file = this._file.files[0];
+      if (!file?.size || this._fields.disabled) return;
 
-      if (!filePath) {
-        this._showStatus("Please enter a file path", "error");
-        return;
-      }
-
-      // Disable button, show progress
-      uploadBtn.disabled = true;
-      progress.style.display = "block";
-      progressBar.style.width = "0%";
-      this._showStatus("Uploading...", "info");
-
+      const entryId = this._entryId;
+      const filename = this._filename.value.trim() || file.name;
+      const start = this._start.checked;
+      const count = Math.ceil(file.size / J2_PART_SIZE);
+      const ids = [];
+      this._fields.disabled = true;
+      this._progress.hidden = false;
       try {
-        const data = {
-          entry_id: this._config.entry_id,
-          file_path: filePath,
-          start: startAfter,
-        };
-        if (filename) {
-          data.filename = filename;
+        for (let i = 0; i < count; i++) {
+          const part = count > 1 ? " (part " + (i + 1) + " of " + count + ")" : "";
+          this._showStatus("Uploading to Home Assistant" + part + "…");
+          ids.push(await this._uploadPart(file, i * J2_PART_SIZE));
         }
 
-        // Call the service
-        await this._hass.callService("elegoo_printer", "jupiter2_upload", data);
-
-        this._showStatus("Upload complete!", "success");
-        progressBar.style.width = "100%";
+        this._showStatus("Sending " + filename + " to the printer…");
+        const { response } = await this._hass.callWS({
+          type: "call_service",
+          domain: "elegoo_printer",
+          service: "jupiter2_upload",
+          service_data: {
+            entry_id: entryId,
+            file: ids.length === 1 ? ids[0] : ids,
+            file_size: file.size,
+            filename,
+            start,
+          },
+          return_response: true,
+        });
+        if (!response?.success) {
+          throw new Error(response?.error || "The printer did not confirm the upload.");
+        }
+        this._file.value = "";
+        this._selectionChanged();
+        this._showStatus(response.message || "Upload complete.", "success");
       } catch (err) {
-        console.error("Upload failed:", err);
-        this._showStatus(`Error: ${err.message}`, "error");
+        this._showStatus(err?.message || "Upload failed.", "error");
+        // On a lost WebSocket connection the printer may still be receiving
+        // the file. Only delete parts we know the service did not take over.
+        if (ids.length < count || J2_REJECTED.has(err?.code)) {
+          await Promise.allSettled(ids.map((file_id) =>
+            this._hass.callApi("DELETE", "file_upload", { file_id })
+          ));
+        }
       } finally {
-        uploadBtn.disabled = false;
-        setTimeout(() => {
-          progress.style.display = "none";
-        }, 2000);
+        this._fields.disabled = false;
+        this._progress.hidden = true;
       }
     }
 
-    _showStatus(message, type) {
-      const statusEl = this.shadowRoot.getElementById("status");
-      if (message) {
-        statusEl.textContent = message;
-        statusEl.className = `status status-${type}`;
-      } else {
-        statusEl.textContent = "";
-        statusEl.className = "status";
-      }
+    _showStatus(message, type = "") {
+      this._status.textContent = message;
+      this._status.className = type;
     }
   }
 

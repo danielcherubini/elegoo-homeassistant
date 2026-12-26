@@ -98,6 +98,8 @@ class Jupiter2Client:
         self._client_factory = client_factory
 
         self.api_key: str | None = None
+        # The printer has a single upload session for all chunks.
+        self.upload_lock = asyncio.Lock()
         self.client_ip: str | None = None
         self._http: httpx.AsyncClient | None = None
         self._is_connected = False

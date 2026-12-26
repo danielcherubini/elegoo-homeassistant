@@ -51,4 +51,4 @@ JUPITER2_MODEL = "Jupiter 2"
 
 # Static card path (served by the integration)
 JUPITER_UPLOAD_CARD_PATH = "/elegoo/jupiter2-upload-card.js"
-JUPITER_UPLOAD_CARD_VERSION = "1.0.0"
+JUPITER_UPLOAD_CARD_VERSION = "1.1.0"

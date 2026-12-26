@@ -222,6 +222,22 @@ userland and an HTTP server.
 3. Choose "Enter IP manually" and type the printer's IP
 4. The integration will probe the printer over HTTP and walk you through the options
 
+**Uploading from your computer**
+
+Add a Manual card to your dashboard. For `entry_id`, open **Settings → Devices & Services → Elegoo Printer** and choose **Copy entry ID** from the Jupiter 2 entry's menu.
+
+```yaml
+type: custom:jupiter2-upload-card
+entry_id: "YOUR_JUPITER_2_ENTRY_ID"
+```
+
+Choose a `.goo` or `.ctb` file and click **Upload**. The card uses the original
+filename unless you enter another one. Printing stays off by default.
+Home Assistant needs temporary space for the file. The card sends up to 50 MiB
+at a time, and the service removes the temporary files after success or failure.
+Automations can still pass `file_path` to `elegoo_printer.jupiter2_upload` to
+read an existing file on the Home Assistant host. That file is preserved.
+
 **Network Requirements:**
 - Printer and Home Assistant must be on the same network/subnet
 - Port 8080 (HTTP) must be accessible between HA and printer
