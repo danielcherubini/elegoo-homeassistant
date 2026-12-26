@@ -683,7 +683,6 @@ PRINTER_BINARY_STATUS_JUPITER_LIGHT: tuple[
         key="chamber_light",
         name="Chamber Light",
         icon="mdi:lamp",
-        device_class=BinarySensorDeviceClass.LIGHT,
         value_fn=lambda printer_data: (
             printer_data and printer_data.status and printer_data.status.light == 1
         ),

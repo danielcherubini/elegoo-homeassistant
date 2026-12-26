@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
+from custom_components.elegoo_printer.binary_sensor import ElegooPrinterBinarySensor
+from custom_components.elegoo_printer.definitions import (
+    PRINTER_BINARY_STATUS_JUPITER_LIGHT,
+)
 from custom_components.elegoo_printer.jupiter2.models import (
     JUPITER5_CURRENT_COPY_FILE,
     JUPITER5_CURRENT_DEVICE_SELF_CHECK,
@@ -305,6 +311,18 @@ class TestTemperatureMapping:
 
 class TestLightStatusMapping:
     """Test the chamber light status mapping (read-only)."""
+
+    def test_chamber_light_displays_on_off(self):
+        """Use HA's generic On/Off labels for the lamp's power state."""
+        coordinator = MagicMock()
+        sensor = ElegooPrinterBinarySensor(
+            coordinator, PRINTER_BINARY_STATUS_JUPITER_LIGHT[0]
+        )
+        assert sensor.device_class is None
+        coordinator.data.status.light = 1
+        assert sensor.state == "on"
+        coordinator.data.status.light = 0
+        assert sensor.state == "off"
 
     def test_light_on(self):
         """Light=1 → status.light == 1."""
