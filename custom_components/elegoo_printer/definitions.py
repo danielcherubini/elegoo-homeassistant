@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     from .sdcp.models.ams import AMSTray
     from .sdcp.models.printer import FileFilamentData, PrinterData
+    from .sensor import ElegooPrinterSensor
     from .websocket.client import ElegooPrinterClient
 
 from .const import LOGGER
@@ -59,6 +60,20 @@ _MIN_VALID_JOB_TIME = datetime(2000, 1, 1, tzinfo=UTC)
 def _valid_job_time(value: datetime | None) -> datetime | None:
     """Return a job timestamp, or None when the printer clock was unset."""
     return value if value and value >= _MIN_VALID_JOB_TIME else None
+
+
+def _format_print_duration(milliseconds: int | None) -> str | None:
+    """Show whole hours, minutes and seconds, omitting empty units."""
+    if milliseconds is None or milliseconds < 0:
+        return None
+    hours, remainder = divmod(milliseconds // 1000, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    parts = [
+        f"{value} {unit}{'s' if value != 1 else ''}"
+        for value, unit in ((hours, "hr"), (minutes, "min"), (seconds, "sec"))
+        if value
+    ]
+    return " ".join(parts) or "0 secs"
 
 
 def _get_begin_time(printer_data: PrinterData) -> datetime | None:
@@ -898,6 +913,43 @@ PRINTER_STATUS_COMMON: tuple[ElegooPrinterSensorEntityDescription, ...] = tuple(
     _build_status_timing_sensor_descriptions()
     + _build_status_layer_progress_sensor_descriptions()
     + _build_status_diagnostic_sensor_descriptions()
+)
+
+
+def _jupiter_duration_sensor(
+    description: ElegooPrinterSensorEntityDescription,
+) -> ElegooPrinterSensorEntityDescription:
+    """Keep the original entity ID and expose numeric totals alongside the text."""
+
+    def read_ticks(data: PrinterData | None) -> int | None:
+        ticks = description.value_fn(data) if data is not None else None
+        return ticks if isinstance(ticks, int) and ticks >= 0 else None
+
+    def attributes(entity: ElegooPrinterSensor) -> dict[str, int | float]:
+        ticks = read_ticks(entity.coordinator.data)
+        if ticks is None:
+            return {}
+        return {
+            "milliseconds": ticks,
+            "seconds": ticks // 1000,
+            "minutes": ticks / 60_000,
+        }
+
+    # Text states must have no numeric device class, state class or unit.
+    return ElegooPrinterSensorEntityDescription(
+        key=description.key,
+        name=description.name,
+        icon=description.icon,
+        value_fn=lambda data: _format_print_duration(read_ticks(data)),
+        extra_attributes=attributes,
+    )
+
+
+PRINTER_STATUS_JUPITER = tuple(
+    _jupiter_duration_sensor(description)
+    if description.device_class == SensorDeviceClass.DURATION
+    else description
+    for description in PRINTER_STATUS_COMMON
 )
 
 PRINTER_STATUS_RESIN: tuple[ElegooPrinterSensorEntityDescription, ...] = (

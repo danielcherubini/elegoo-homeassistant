@@ -18,13 +18,14 @@ from .definitions import (
     PRINTER_STATUS_FDM_CURRENT_EXTRUSION,
     PRINTER_STATUS_FDM_TOTAL_EXTRUSION,
     PRINTER_STATUS_GCODE_PROXY_FILAMENT,
+    PRINTER_STATUS_JUPITER,
     PRINTER_STATUS_RESIN,
     PRINTER_STATUS_RESIN_VAT_HEATER,
     ElegooPrinterSensorEntityDescription,
 )
 from .entity import ElegooPrinterEntity
 from .gcode import printer_download_enabled
-from .sdcp.models.enums import PrinterType, ProtocolVersion
+from .sdcp.models.enums import PrinterType, ProtocolVersion, TransportType
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -55,8 +56,11 @@ async def async_setup_entry(
 
     sensors: list[ElegooPrinterSensorEntityDescription] = []
 
-    # Common status sensors (all printers, both V1 and V3)
-    sensors.extend(PRINTER_STATUS_COMMON)
+    sensors.extend(
+        PRINTER_STATUS_JUPITER
+        if printer.transport_type == TransportType.JUPITER_HTTP
+        else PRINTER_STATUS_COMMON
+    )
 
     # Common attributes (both V1 and V3)
     sensors.extend(PRINTER_ATTRIBUTES_COMMON)
@@ -126,11 +130,7 @@ class ElegooPrinterSensor(ElegooPrinterEntity, SensorEntity):
         coordinator: ElegooDataUpdateCoordinator,
         entity_description: ElegooPrinterSensorEntityDescription,
     ) -> None:
-        """
-        Initialize an Elegoo printer sensor entity with the given data coordinator and entity description.
-
-        For duration sensors on FDM printers, sets the native unit of measurement to seconds.
-        """  # noqa: E501
+        """Initialize the sensor from its printer-specific description."""
         super().__init__(coordinator)
         self.entity_description = entity_description
         self._attr_unique_id = coordinator.generate_unique_id(
