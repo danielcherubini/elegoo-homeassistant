@@ -38,7 +38,7 @@ if (!customElements.get(SNAPSHOT_TAG)) {
           footer { gap: 8px; flex-wrap: wrap; margin-top: 8px; }
           #status { flex: 1 1 155px; font-size: 14px; color: var(--secondary-text-color); }
           #status.error { color: var(--error-color); }
-          #tools { flex: 1 0 auto; gap: 12px; justify-content: space-between; }
+          #tools { flex: 1 0 auto; gap: 8px; justify-content: space-between; }
           #zoom { border-radius: 22px; background: var(--secondary-background-color); }
           button {
             display: grid;
@@ -59,6 +59,12 @@ if (!customElements.get(SNAPSHOT_TAG)) {
             border-radius: 8px;
           }
           button:disabled { opacity: 0.5; cursor: default; }
+          #native { margin-inline-end: auto; font: inherit; font-size: 14px; }
+          #native[hidden] { display: none; }
+          #native[aria-pressed="true"] {
+            color: var(--text-primary-color);
+            background: var(--primary-color);
+          }
           #refresh:disabled { cursor: wait; }
           button:hover:enabled { background: var(--divider-color); }
         </style>
@@ -75,6 +81,8 @@ if (!customElements.get(SNAPSHOT_TAG)) {
                 <ha-icon icon="mdi:plus"></ha-icon>
               </button>
             </div>
+            <button id="native" type="button" title="Show actual pixels (1:1)"
+                    aria-label="Actual pixels (1:1)" aria-pressed="false" hidden>1:1</button>
             <button id="refresh" type="button" title="Refresh snapshot" aria-label="Refresh snapshot">
               <ha-icon icon="mdi:refresh"></ha-icon>
             </button>
@@ -89,6 +97,11 @@ if (!customElements.get(SNAPSHOT_TAG)) {
       this._zoomIn = root.getElementById("in");
       this._zoomOut = root.getElementById("out");
       this._resetZoom = root.getElementById("reset");
+      this._native = root.getElementById("native");
+      this._native.addEventListener("click", () => {
+        this._setView(this._zoom === this._nativeZoom ? 1 : this._nativeZoom);
+      });
+      this._resize = new ResizeObserver(() => this._updateSize());
       this._zoomIn.addEventListener("click", () => this._setView(this._zoom + ZOOM_STEP));
       this._zoomOut.addEventListener("click", () => this._setView(this._zoom - ZOOM_STEP));
       this._resetZoom.addEventListener("click", () => this._setView(1));
@@ -153,6 +166,9 @@ if (!customElements.get(SNAPSHOT_TAG)) {
       this._entityId = null;
       if (this._url) URL.revokeObjectURL(this._url);
       this._url = null;
+      this._resize.disconnect();
+      this._nativeZoom = null;
+      this._native.hidden = true;
       this._pointers.clear();
       this._zoom = 1;
       this._offset = CENTER;
@@ -160,6 +176,16 @@ if (!customElements.get(SNAPSHOT_TAG)) {
       this._frame.style.removeProperty("--ratio");
       this._frame.replaceChildren(this._placeholder);
       this._setView(1);
+    }
+
+    _updateSize() {
+      if (!this._url) return;
+      const wasNative = this._zoom === this._nativeZoom;
+      const width = this._frame.getBoundingClientRect().width * window.devicePixelRatio;
+      const scale = this._frame.firstElementChild.naturalWidth / width;
+      this._nativeZoom = scale > 1 && scale <= MAX_ZOOM ? scale : null;
+      this._native.hidden = this._nativeZoom === null;
+      this._setView(wasNative && this._nativeZoom ? this._nativeZoom : this._zoom);
     }
 
     // Use fractions of the image dimensions, with the origin at its center.
@@ -197,9 +223,24 @@ if (!customElements.get(SNAPSHOT_TAG)) {
       this._zoomOut.disabled = this._resetZoom.disabled = zoom === 1;
       this._resetZoom.textContent = Math.round(zoom * 100) + "%";
       this._frame.classList.toggle("zoomed", zoom > 1);
-      if (this._url) {
-        this._frame.firstElementChild.style.transform =
-          `translate(${x * 100}%, ${y * 100}%) scale(${zoom})`;
+      const native = zoom === this._nativeZoom;
+      this._native.setAttribute("aria-pressed", String(native));
+      if (!this._url) return;
+      const image = this._frame.firstElementChild;
+      if (native) {
+        // Align the original pixels to the display grid. Even half a pixel
+        // of translation can blur fine lines after dragging.
+        const dpr = window.devicePixelRatio;
+        const rect = this._frame.getBoundingClientRect();
+        const left = Math.round((0.5 + x) * rect.width * dpr - image.naturalWidth / 2);
+        const top = Math.round((0.5 + y) * rect.height * dpr - image.naturalHeight / 2);
+        image.style.width = `${image.naturalWidth / dpr}px`;
+        image.style.height = `${image.naturalHeight / dpr}px`;
+        image.style.transform = `translate(${left / dpr}px, ${top / dpr}px)`;
+      } else {
+        image.style.width = "";
+        image.style.height = "";
+        image.style.transform = `translate(${x * 100}%, ${y * 100}%) scale(${zoom})`;
       }
     }
 
@@ -238,7 +279,8 @@ if (!customElements.get(SNAPSHOT_TAG)) {
         url = null;
         this._frame.style.setProperty("--ratio", image.naturalWidth / image.naturalHeight);
         this._frame.classList.add("ready");
-        this._setView(this._zoom);
+        this._updateSize();
+        this._resize.observe(this._frame);
         this._status.textContent = "Captured " + new Date().toLocaleTimeString();
         this.dispatchEvent(new CustomEvent("media-size-changed", {
           bubbles: true, composed: true,

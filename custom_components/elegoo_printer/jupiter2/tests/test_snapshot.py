@@ -133,6 +133,17 @@ async def test_explicit_refresh_replaces_still_and_tracks_camera_rename(snapshot
     assert snapshot.grab.await_count == 2
 
 
+async def test_snapshot_preserves_full_resolution_jpeg(snapshot):
+    """Use high JPEG quality without scaling or re-encoding the FFmpeg result."""
+    await snapshot.entity.async_update()
+    options = snapshot.grab.await_args.kwargs
+    assert shlex.split(options["extra_cmd"]) == ["-qmin", "1", "-q:v", "1"]
+    assert "width" not in options
+    assert "height" not in options
+    assert snapshot.entity.content_type == "image/jpeg"
+    assert await snapshot.entity.async_image() is snapshot.grab.return_value
+
+
 @pytest.mark.parametrize(
     ("data", "options", "expected"),
     [

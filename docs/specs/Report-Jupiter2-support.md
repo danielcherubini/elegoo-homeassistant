@@ -213,9 +213,16 @@ can use the same action. The integration looks up this printer's Chamber Camera
 by unique ID so renaming the camera still works. Home Assistant requests one
 frame through FFmpeg and serves it through its authenticated image proxy.
 
-Use **+** and **−** to zoom from 1× to 4× in steps of 0.5×.
-The mouse wheel and pinch gestures zoom around the
-pointer or fingers. Drag to inspect a different part of the image and press
+Jupiter 2 stills use FFmpeg's `-qmin 1 -q:v 1` JPEG settings to preserve
+more of the original frame at the cost of larger transfers. The separate
+live MJPEG stream keeps its existing settings. The test printer supplied
+1280 × 720 pixels. Zoom cannot reveal detail missing from that source.
+
+Press **1:1** to match each image pixel to one physical display pixel. The
+button appears when that scale is above the fitted size and within 4× zoom.
+Press it again to fit the picture. Use **+** and **−** for steps of 0.5×
+between 1× and 4×. The mouse wheel and pinch gestures zoom around the pointer
+or fingers. Drag to inspect a different part of the image and press
 the percentage to fit the entire picture again. Zooming and panning happen
 in the browser without requesting a frame. Refresh keeps the current view
 for comparison. Reopening the dialog starts at 100%.
@@ -340,7 +347,7 @@ the module by matching its path without the version query. The current URL is
 the card JavaScript and is independent of the integration release number.
 
 The snapshot dialog uses `custom_ui_more_info` on the image entity. The
-integration registers `/elegoo/jupiter2-snapshot.js?v=1.1.0` with the frontend
+integration registers `/elegoo/jupiter2-snapshot.js?v=1.2.0` with the frontend
 so it can load on device pages and with YAML dashboards. Restart Home Assistant
 after installing the update and reload the browser tab. No card YAML is needed
 for snapshots.
@@ -542,6 +549,8 @@ browser upload and sensor changes were checked separately.
 | Isolated Chrome with mock Home Assistant calls | **11 checks passed** on the `1.1.0` card, including file selection across state updates, empty-file rejection, renaming, optional start, error feedback, part ordering and cleanup before service dispatch. |
 | Snapshot dialog in isolated Chrome | **15 checks passed** with simulated Home Assistant calls. Eight covered capture, refresh, reopen, idle behavior, stale responses and retries. Seven covered zoom buttons and limits, panning, reset, wheel and pinch gestures, refresh behavior and a 280 px viewport. Zooming did not request another frame. |
 | Local snapshot capture | Two Home Assistant entity updates produced two distinct JPEGs using synthetic FFmpeg input. Four reads through the image proxy returned the expected frames with only two captures. |
+| JPEG quality | On a noisy synthetic 1280 × 720 H.264 frame, the decoded JPEG matched the source more closely. RGB peak signal-to-noise ratio rose from 34.29 to 42.73 dB and size grew from 93,491 to 381,988 bytes. The image proxy preserved the encoded bytes. Results depend on the scene. |
+| Actual pixels in isolated Chrome | At display pixel ratios of 1 and 2, all 18 screenshots matched the corresponding regions of a synthetic 1280 × 720 test pattern. The checks covered initial **1:1** display, panning and refresh at three dialog widths. |
 | Local HTTP transfer | The real Home Assistant file upload handler received **100 MiB + 7 bytes** in three parts. A simulated printer received twenty 5 MiB chunks and a final seven bytes. The whole-file checksum matched and **zero temporary files remained**. |
 | Local entity check | With the previous suggested unit of minutes still saved, elapsed 2,400 seconds and remaining 6,000 seconds displayed as `40 mins`, `1 hr 40 mins` and `2 hrs 20 mins` total. The remaining `minutes` attribute was 100. |
 
@@ -560,8 +569,8 @@ make lint
 make test
 ```
 
-Formatting and lint passed. The full suite reported **1,309 passed, 12 warnings**
-and no failures. The **116 Jupiter 2 tests** below are included in that total.
+Formatting and lint passed. The full suite reported **1,310 passed, 12 warnings**
+and no failures. The **117 Jupiter 2 tests** below are included in that total.
 
 | Module in `jupiter2/tests/` | Tests | Scope |
 | --- | ---: | --- |
@@ -570,7 +579,7 @@ and no failures. The **116 Jupiter 2 tests** below are included in that total.
 | `test_discovery.py` | 7 | Directed discovery, missing camera, unreachable host, invalid responses and list conversion |
 | `test_upload.py` | 8 | Single and multiple chunks, headers, empty or missing files, failed completion, HTTP errors and abort |
 | `test_upload_service.py` | 16 | File selection, source validation, byte order, checksum, cleanup on success, rejection and cancellation, optional print start and preserved host files |
-| `test_snapshot.py` | 10 | On-demand capture, camera renames, RTSP transport, live viewers, concurrent reads, errors, retry and printer selection |
+| `test_snapshot.py` | 11 | On-demand capture, JPEG quality, camera renames, RTSP transport, live viewers, concurrent reads, errors, retry and printer selection |
 | `test_ws_bridge.py` | 8 | Upload and snapshot registration, version updates, YAML mode, manifest dependencies, transport detection and removal with one or multiple entries |
 
 ## 7. Known limitations and remaining verification

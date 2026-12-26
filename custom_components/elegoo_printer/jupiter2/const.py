@@ -54,5 +54,5 @@ JUPITER_UPLOAD_CARD_PATH = "/elegoo/jupiter2-upload-card.js"
 JUPITER_UPLOAD_CARD_VERSION = "1.1.0"
 
 # The snapshot dialog is used on device pages as well as dashboards.
-JUPITER_SNAPSHOT_MODULE = "/elegoo/jupiter2-snapshot.js?v=1.1.0"
+JUPITER_SNAPSHOT_MODULE = "/elegoo/jupiter2-snapshot.js?v=1.2.0"
 JUPITER_SNAPSHOT_ELEMENT = "elegoo-jupiter2-snapshot"
