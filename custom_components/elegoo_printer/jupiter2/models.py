@@ -120,28 +120,27 @@ class JupiterStatusMapper:
             current_status, ElegooMachineStatus.IDLE
         )
 
-        # Temperatures: the API returns temps in the printer's configured
-        # display unit. IsFahrenheit=1 means the values are Fahrenheit;
-        # convert to Celsius so HA can re-convert to the user's locale
-        # without double-converting.
+        # Temperatures: the API always sends raw Celsius. When
+        # IsFahrenheit=1 the printer's display unit is Fahrenheit, so
+        # convert C→F for HA (HA then shows the value as-is).
         tank_heater = printer.get("TankHeater")
         if tank_heater is not None:
             result.heat_status = int(tank_heater)
 
         is_fahrenheit = bool(int(printer.get("IsFahrenheit", 0)))
 
-        def _to_celsius(value: float) -> float:
-            return (value - 32.0) * 5.0 / 9.0 if is_fahrenheit else value
+        def _to_fahrenheit(value: float) -> float:
+            return value * 9.0 / 5.0 + 32.0 if is_fahrenheit else value
 
         temp_resin = printer.get("TempOfResin")
         if isinstance(temp_resin, (int, float)):
-            result.temp_of_tank = _to_celsius(float(temp_resin))
+            result.temp_of_tank = _to_fahrenheit(float(temp_resin))
         temp_target = printer.get("TempOfResinTarget")
         if isinstance(temp_target, (int, float)):
-            result.temp_target_tank = _to_celsius(float(temp_target))
+            result.temp_target_tank = _to_fahrenheit(float(temp_target))
         temp_uvled = printer.get("TempOfUVLED")
         if isinstance(temp_uvled, (int, float)):
-            result.temp_of_uvled = _to_celsius(float(temp_uvled))
+            result.temp_of_uvled = _to_fahrenheit(float(temp_uvled))
 
         # Chamber light (read-only; no local control endpoint on this firmware)
         result.light = int(printer.get("Light", 0))

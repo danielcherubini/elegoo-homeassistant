@@ -272,23 +272,23 @@ class TestTemperatureMapping:
         assert result.temp_of_uvled == 29.0
         assert result.heat_status == 1
 
-    def test_fahrenheit_to_celsius(self):
-        """IsFahrenheit=1 → API temps are Fahrenheit → converted to Celsius."""
+    def test_celsius_to_fahrenheit(self):
+        """API sends raw Celsius; IsFahrenheit=1 → convert to Fahrenheit."""
         info = _make_status_info(0)
         status = _make_status_resp(
             {
                 "CurrentStatus": JUPITER5_CURRENT_IDLE,
-                "TempOfResin": 84.2,
-                "TempOfResinTarget": 86.0,
-                "TempOfUVLED": 84.2,
+                "TempOfResin": 29,
+                "TempOfResinTarget": 30,
+                "TempOfUVLED": 29,
                 "IsFahrenheit": 1,
                 "TankHeater": 1,
             }
         )
         result = JupiterStatusMapper.map_status(info, status)
-        assert result.temp_of_tank == pytest.approx(29.0, abs=0.1)
-        assert result.temp_target_tank == pytest.approx(30.0, abs=0.1)
-        assert result.temp_of_uvled == pytest.approx(29.0, abs=0.1)
+        assert result.temp_of_tank == pytest.approx(84.2, abs=0.1)
+        assert result.temp_target_tank == pytest.approx(86.0, abs=0.1)
+        assert result.temp_of_uvled == pytest.approx(84.2, abs=0.1)
         assert result.heat_status == 1
 
     def test_no_temps(self):
