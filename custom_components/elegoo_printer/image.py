@@ -8,12 +8,14 @@ from typing import TYPE_CHECKING
 
 from homeassistant.components import camera
 from homeassistant.components.image import Image, ImageEntity
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from custom_components.elegoo_printer.entity import ElegooPrinterEntity
 from custom_components.elegoo_printer.sdcp.models.enums import (
+    ElegooPrintStatus,
     ProtocolVersion,
     TransportType,
 )
@@ -152,10 +154,63 @@ class CoverImage(ElegooPrinterEntity, ImageEntity):
         self._attr_unique_id = unique_id
         self._attr_image_last_updated: datetime | None = None
         self.api = coordinator.config_entry.runtime_data.api
+        self._image_lock = asyncio.Lock()
+        self._refresh_task: asyncio.Task | None = None
+
+    @property
+    def entity_picture(self) -> str | None:
+        """Publish an image link only when there are bytes to serve."""
+        return super().entity_picture if self._cached_image else None
+
+    async def async_update(self) -> None:
+        """Load the preview before the entity's state is published."""
+        await self.async_image()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Refresh previews when print history or the current job changes."""
+        if not self.available:
+            super()._handle_coordinator_update()
+            return
+        if self._refresh_task is None or self._refresh_task.done():
+            self._refresh_task = self.hass.async_create_task(self._refresh_cover())
+
+    async def _refresh_cover(self) -> None:
+        """Publish image availability after updating its cached content."""
+        await self.async_update()
+        self.async_write_ha_state()
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop a pending image refresh when the entity is unloaded."""
+        if self._refresh_task and not self._refresh_task.done():
+            self._refresh_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._refresh_task
+        await super().async_will_remove_from_hass()
 
     async def async_image(self) -> bytes | None:
         """Return bytes of an image."""
-        task = await self.api.async_get_task(include_last_task=False)
+        async with self._image_lock:
+            return await self._load_cover()
+
+    async def _load_cover(self) -> bytes | None:
+        """Use the current model preview, or Jupiter's latest job while idle."""
+        include_last_task = False
+        if self.api.printer.transport_type == TransportType.JUPITER_HTTP:
+            status = self.api.client.printer_data.status
+            include_last_task = status is not None and status.print_info.status in (
+                ElegooPrintStatus.IDLE,
+                ElegooPrintStatus.COMPLETE,
+                ElegooPrintStatus.STOPPED,
+            )
+        task = await self.api.async_get_task(include_last_task=include_last_task)
+
+        if not task or task.task_id != self._cached_task_id:
+            # A new job must not inherit the previous model's picture.
+            self._cached_image = None
+            self._cached_task_id = None
+            self.image_url = None
+            self._attr_image_last_updated = None
 
         # Check if we need to fetch a new thumbnail
         # V3 printers reuse same URL (/thumb.jpg) but file changes per print

@@ -556,7 +556,7 @@ require a numeric sensor state can no longer use these text states directly.
 | Stop Print | Available when machine status is printing or print status is paused |
 | Camera | Standard resin camera entity using FFmpeg. Setup chooses the initial enabled state. |
 | Chamber Snapshot | Jupiter 2 image entity with the same initial enabled setting as the camera. Open it, refresh or reopen to capture one frame. |
-| History and thumbnails | The image platform registers Cover Image for Jupiter HTTP independently of its V1 protocol designation. Current prints match history by filename, state and start time, retaining the printer UUID and details. History JPEGs use `data:image/jpeg;base64,` URLs that the shared API decodes locally. Empty thumbnails stay absent. There is no separate Jupiter 2 print-history sensor. |
+| History and thumbnails | Cover Image shows the slicer's model preview, using the current print's history details or the latest history entry while idle. It publishes an image link only after a thumbnail is loaded. New jobs clear the previous model's image and refresh when their history details arrive. The image platform registers it for Jupiter HTTP independently of its V1 protocol designation. History JPEGs use `data:image/jpeg;base64,` URLs that the shared API decodes locally. There is no separate Jupiter 2 print-history sensor. |
 | Printer files | Listing and deletion exist as client methods. The CC2 file selector and cleanup service do not apply to this printer. |
 
 The dedicated Jupiter 2 button set excludes FDM controls. Upload and start are
@@ -611,13 +611,14 @@ make lint
 make test
 ```
 
-Formatting and lint passed. The full suite reported **1,384 passed, 12 warnings**
-and no failures. The **176 Jupiter 2 tests** below are included in that total.
+Formatting and lint passed. The full suite reported **1,392 passed, 12 warnings**
+and no failures. The **184 Jupiter 2 tests** below are included in that total.
 
 | Module in `jupiter2/tests/` | Tests | Scope |
 | --- | ---: | --- |
 | `test_status_mapping.py` | 70 | Status codes, resin warning-state validation, lowering progress, stale-progress guards, layers, temperatures, film counters, light labels, duration text, free-storage unit conversion, attributes and unchanged behavior for other printers |
 | `test_client.py` | 27 | Login, binding refusal, coordinator polling, authentication recovery, disconnect, request bodies, session loss, JPEG decoding, current-task matching, repeated filenames, refresh and fallback |
+| `test_cover_image.py` | 8 | Idle history preview, missing thumbnails, new-job cache clearing, history arrival, active jobs without filenames, other transports and refresh cleanup |
 | `test_discovery.py` | 7 | Directed discovery, missing camera, unreachable host, invalid responses and list conversion |
 | `test_upload.py` | 12 | Single and multiple chunks, headers, empty or missing files, failed completion, HTTP errors, abort after a lost start reply and original-error preservation when abort fails |
 | `test_upload_service.py` | 35 | Admin checks, allowed directories, traversal and symlinks, frontend upload IDs, source validation, byte order, checksum, cleanup, login refusal, optional print start and preserved host files |
