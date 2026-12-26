@@ -205,12 +205,15 @@ def setup_ws_bridge(
     2. Creates/updates the Lovelace resource so the card is available without
        manual setup.
     """
+    LOGGER.info("Setting up Jupiter 2 upload card")
     static_dir = _static_dir()
     card_path = static_dir / _CARD_FILENAME
 
     if not card_path.exists():
         LOGGER.warning("Jupiter 2 upload card not found at %s", card_path)
         return
+
+    LOGGER.info("Jupiter 2 upload card found at %s, registering...", card_path)
 
     # Fire-and-forget: the registration is async but setup is sync.
     # The card works without registration, so failures are logged, not raised.
