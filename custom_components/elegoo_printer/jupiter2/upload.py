@@ -202,15 +202,6 @@ async def upload_file(  # noqa: PLR0913
                 if inspect.iscoroutine(result):
                     await result
 
-            _LOGGER.debug(
-                "Uploaded %d/%d bytes of %s (chunk %d/%d)",
-                bytes_sent,
-                size,
-                filename,
-                chunk_index,
-                total_chunks,
-            )
-
             if chunk_index == total_chunks and not body.get("Upload complete", False):
                 msg = (
                     f"Upload of {filename} ended but the printer did not "

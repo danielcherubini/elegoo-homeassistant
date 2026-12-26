@@ -146,7 +146,6 @@ class Jupiter2Client:
 
         """
         if self.is_connected:
-            self.logger.debug("Already connected to Jupiter 2 printer")
             return True
 
         await self.disconnect()
@@ -154,26 +153,27 @@ class Jupiter2Client:
         self.printer = printer
         self.printer_ip = printer.connection_host or self.printer_ip
 
-        self.logger.info(
-            "Connecting to Jupiter 2 printer %s at %s:%s",
-            printer.name,
-            self.printer_ip,
-            JUPITER_HTTP_PORT,
-        )
-
         self._http = self._make_http()
         try:
             await self._login()
         except ElegooPrinterConnectionError:
             self.logger.exception(
-                "Failed to login to Jupiter 2 printer %s", printer.name
+                "Failed to log in to Jupiter 2 printer %s at %s:%s",
+                printer.name,
+                self.printer_ip,
+                JUPITER_HTTP_PORT,
             )
             await self._close_http()
             raise
 
         self._is_connected = True
         self._consecutive_failures = 0
-        self.logger.info("Successfully connected to Jupiter 2 printer %s", printer.name)
+        self.logger.info(
+            "Connected to Jupiter 2 printer %s at %s:%s",
+            printer.name,
+            self.printer_ip,
+            JUPITER_HTTP_PORT,
+        )
         return True
 
     async def disconnect(self) -> None:
@@ -232,7 +232,6 @@ class Jupiter2Client:
             error_msg = f"Printer refused the login (code={code}): {msg}"
             raise ElegooPrinterConnectionError(error_msg)
         self.api_key = api_key
-        self.logger.debug("Jupiter 2 login succeeded (client ip %s)", self.client_ip)
 
     # ------------------------------------------------------------------
     # HTTP plumbing

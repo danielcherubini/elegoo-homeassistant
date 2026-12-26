@@ -77,7 +77,7 @@ from .sdcp.exceptions import (
     ElegooPrinterConnectionError,
     ElegooPrinterNotConnectedError,
 )
-from .sdcp.models.enums import ElegooMachineStatus
+from .sdcp.models.enums import ElegooMachineStatus, TransportType
 from .websocket.server import ElegooPrinterServer
 
 if TYPE_CHECKING:
@@ -288,7 +288,6 @@ async def _async_start_print(hass: HomeAssistant, call: ServiceCall) -> dict:  #
                 "success": False,
                 "error": f"Printer not reachable ({err.__class__.__name__})",
             }
-        LOGGER.info("Print started: %s", filename)
         return {"success": True, "message": f"Print started: {filename}"}
 
     if not isinstance(client, ElegooCC2Client):
@@ -1725,8 +1724,8 @@ async def async_setup_entry(
     )
 
     # Serve the Jupiter 2 upload card (if applicable)
-    if isinstance(client, Jupiter2Client):
-        setup_ws_bridge(hass, entry)
+    if isinstance(client.client, Jupiter2Client):
+        await setup_ws_bridge(hass, entry)
 
     # https://developers.home-assistant.io/docs/integration_fetching_data#coordinated-single-api-poll-for-data-for-all-entities
     # The entry tolerates a powered-off printer and the api deliberately came up
@@ -1786,10 +1785,6 @@ async def async_unload_entry(
             await asyncio.shield(client.elegoo_disconnect())
         except (asyncio.CancelledError, ClientError, OSError, RuntimeError) as e:
             LOGGER.warning("Error disconnecting client: %s", e, exc_info=True)
-
-        # Teardown the Jupiter 2 upload card (if applicable)
-        if isinstance(client, Jupiter2Client):
-            teardown_ws_bridge(hass, entry)
 
         # Two different debts are settled here, and conflating them was a bug
         # (#171 review):
@@ -1868,6 +1863,27 @@ async def async_remove_entry(
     from .camera import forget_pending_video_release  # noqa: PLC0415
 
     forget_pending_video_release(entry.entry_id)
+
+    # The card is shared and must survive an ordinary unload/reload. Remove it
+    # only when a Jupiter 2 entry is actually deleted and no other enabled
+    # Jupiter 2 entry still needs it.
+    config = {**(entry.data or {}), **(getattr(entry, "options", {}) or {})}
+    if config.get("transport_type") == TransportType.JUPITER_HTTP.value:
+        other_entries = hass.config_entries.async_entries(
+            DOMAIN, include_ignore=False, include_disabled=False
+        )
+        has_other_jupiter2 = any(
+            other.entry_id != entry.entry_id
+            and {
+                **(other.data or {}),
+                **(getattr(other, "options", {}) or {}),
+            }.get("transport_type")
+            == TransportType.JUPITER_HTTP.value
+            for other in other_entries
+        )
+        if not has_other_jupiter2:
+            await teardown_ws_bridge(hass, entry)
+
     await PrintJobStore.async_remove_entry(hass, entry.entry_id)
 
 

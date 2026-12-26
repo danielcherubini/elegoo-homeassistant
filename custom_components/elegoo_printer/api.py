@@ -362,8 +362,6 @@ class ElegooPrinterApiClient:
 
         # Create appropriate client based on transport type
         if printer.transport_type == TransportType.JUPITER_HTTP:
-            logger.info("Using Jupiter 2 HTTP transport for printer %s", printer.name)
-
             # Jupiter 2 printers run their own HTTP server - no embedded broker needed
             self.client = Jupiter2Client(
                 printer_ip=printer.connection_host or printer.ip_address or "",
@@ -541,11 +539,6 @@ class ElegooPrinterApiClient:
                 writer.close()
                 await writer.wait_closed()
                 printer_reachable = True
-                logger.debug(
-                    "Jupiter 2 HTTP server at %s:%s is reachable",
-                    printer.ip_address,
-                    JUPITER_HTTP_PORT,
-                )
             except (asyncio.TimeoutError, ConnectionRefusedError, OSError) as e:
                 log_probe = logger.info if self._allow_offline else logger.warning
                 log_probe(
@@ -651,8 +644,6 @@ class ElegooPrinterApiClient:
                 self._proxy_server_enabled = False
                 self._mqtt_broker_enabled = False
                 return None
-            logger.info("Polling Started")
-
             # Update config entry with fresh printer data from successful connection
             await self._update_config_entry_if_needed(printer)
 

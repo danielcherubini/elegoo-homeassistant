@@ -2,12 +2,11 @@
  * Jupiter 2 Upload Card
  * 
  * Custom Lovelace card for uploading files to Jupiter 2 printers.
- * Served by the elegoo_printer integration at /local/jupiter2-upload-card.js
+ * Served by the elegoo_printer integration at /elegoo/jupiter2-upload-card.js
  * 
  * Setup:
- * 1. Add HA Resource: Settings → Dashboards → Main Dashboard (⋮) → Resources
- *    → Add Resource → URL: /local/jupiter2-upload-card.js → Type: JavaScript Module
- * 2. Add card to Lovelace:
+ * The integration installs the JavaScript resource automatically. Add the card
+ * to Lovelace with:
  *    type: custom:jupiter2-upload-card
  *    entry_id: "abc123..."  # From Settings → Devices & Services → Elegoo Printer → your J2
  * 
@@ -307,5 +306,4 @@ if (!customElements.get(J2_UPLOAD_CARD_TAG)) {
   }
 
   customElements.define(J2_UPLOAD_CARD_TAG, Jupiter2UploadCard);
-  console.info("[j2-upload-card v1] registered");
 }

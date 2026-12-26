@@ -12,9 +12,9 @@ Lifecycle:
 - async_register() is called from async_setup_entry when the client is a
   Jupiter2Client. It serves the static path and creates/updates the Lovelace
   resource.
-- async_unregister() is called from async_unload_entry. It removes the
-  Lovelace resource (static path removal is best-effort — aiohttp has no
-  public route removal API, but the handler is harmless after unload).
+- async_unregister() is called from async_remove_entry after the last Jupiter 2
+  config entry is deleted. It removes the Lovelace resource (static path
+  removal is best-effort — aiohttp has no public route removal API).
 """
 
 from __future__ import annotations
@@ -22,11 +22,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import pathlib
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.http import StaticPathConfig
 
-from .const import JUPITER_UPLOAD_CARD_VERSION
+from .const import JUPITER_UPLOAD_CARD_PATH, JUPITER_UPLOAD_CARD_VERSION
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -36,8 +37,7 @@ if TYPE_CHECKING:
 LOGGER: logging.Logger = logging.getLogger(__package__)
 
 # The URL base under which the static directory is served.
-_URL_BASE = "/elegoo"
-_CARD_FILENAME = "jupiter2-upload-card.js"
+_URL_BASE, _CARD_FILENAME = JUPITER_UPLOAD_CARD_PATH.rsplit("/", 1)
 _CARD_VERSION = JUPITER_UPLOAD_CARD_VERSION
 
 
@@ -53,7 +53,7 @@ def _card_url() -> str:
 
 def _card_path() -> str:
     """Return the unversioned path of the upload card."""
-    return f"{_URL_BASE}/{_CARD_FILENAME}"
+    return JUPITER_UPLOAD_CARD_PATH
 
 
 class Jupiter2CardRegistration:
@@ -87,35 +87,23 @@ class Jupiter2CardRegistration:
 
     async def async_register(self) -> None:
         """
-        Serve the cards and add them to the Lovelace resources.
+        Serve the card and add it to the Lovelace resources.
 
-        The printer works without the cards, so a failure here is only logged.
+        The printer works without the card, so a failure here is only logged.
         """
-        LOGGER.info("Jupiter 2 card: starting async_register")
         try:
             await self.async_register_static_path()
-            LOGGER.info("Jupiter 2 card: static path registered")
-            try:
-                mode = self.lovelace_resource_mode
-            except (KeyError, AttributeError, TypeError) as exc:
-                LOGGER.warning(
-                    "Jupiter 2 card: cannot read Lovelace resource mode: %r", exc
-                )
-                return
-            if mode == "storage":
-                LOGGER.info(
-                    "Jupiter 2 card: Lovelace in storage mode, registering cards"
-                )
+            if self.lovelace_resource_mode == "storage":
                 await self.async_load_lovelace_resources()
                 await self.async_register_cards()
-                LOGGER.info("Jupiter 2 card: registration complete")
             else:
-                LOGGER.info(
-                    "Jupiter 2 card: Lovelace in %s mode, skipping registration",
-                    mode,
+                LOGGER.debug(
+                    "Not installing the Jupiter 2 upload card because Lovelace "
+                    "resources are in %s mode",
+                    self.lovelace_resource_mode,
                 )
         except Exception:
-            LOGGER.exception("Jupiter 2 card: failed to register")
+            LOGGER.exception("Failed to register the Jupiter 2 upload card")
 
     async def async_register_static_path(self) -> None:
         """Register the static path for the card JS if not already registered."""
@@ -123,28 +111,11 @@ class Jupiter2CardRegistration:
         if not static_dir.exists():
             LOGGER.error("Jupiter 2 static directory does not exist: %s", static_dir)
             return
-        LOGGER.info(
-            "Jupiter 2 card: registering static path %s → %s", _URL_BASE, static_dir
-        )
-        try:
-            if hasattr(self.hass.http, "async_register_static_paths"):
-                await self.hass.http.async_register_static_paths(
-                    [StaticPathConfig(_URL_BASE, str(static_dir), cache_headers=False)]
-                )
-                LOGGER.info("Jupiter 2 card: async_register_static_paths succeeded")
-            else:
-                LOGGER.warning(
-                    "Jupiter 2 card: async_register_static_paths not available, "
-                    "falling back to register_static_path"
-                )
-                self.hass.http.register_static_path(
-                    _URL_BASE + "/*", static_dir, cache_headers=False
-                )
-                LOGGER.info("Jupiter 2 card: register_static_path (sync) succeeded")
-        except RuntimeError:
-            LOGGER.info("Jupiter 2 card: static path already registered (RuntimeError)")
-        except Exception:
-            LOGGER.exception("Jupiter 2 card: failed to register static path")
+        # Home Assistant can keep the static route across config-entry reloads.
+        with suppress(RuntimeError):
+            await self.hass.http.async_register_static_paths(
+                [StaticPathConfig(_URL_BASE, str(static_dir), cache_headers=False)]
+            )
 
     async def async_load_lovelace_resources(self) -> None:
         """Load the resources now instead of waiting for a browser to do it."""
@@ -158,8 +129,6 @@ class Jupiter2CardRegistration:
 
     async def async_register_cards(self) -> None:
         """Create or update the Lovelace resource for the upload card."""
-        LOGGER.debug("Registering Lovelace resource for Jupiter 2 upload card")
-
         url = _card_url()
         path = _card_path()
 
@@ -176,26 +145,18 @@ class Jupiter2CardRegistration:
                 # Check version
                 res_version = self._get_resource_version(res["url"])
                 if res_version != _CARD_VERSION:
-                    LOGGER.debug(
-                        "Updating Jupiter 2 upload card to version %s",
-                        _CARD_VERSION,
-                    )
                     await self.lovelace_resources.async_update_item(
                         res.get("id"),
                         {"res_type": "module", "url": url},
                     )
-                else:
-                    LOGGER.debug(
-                        "Jupiter 2 upload card already registered as version %s",
-                        _CARD_VERSION,
-                    )
+                    LOGGER.debug("Updated Jupiter 2 upload card resource to %s", url)
                 return
 
         # Not registered — create it
-        LOGGER.debug("Registering Jupiter 2 upload card as version %s", _CARD_VERSION)
         await self.lovelace_resources.async_create_item(
             {"res_type": "module", "url": url}
         )
+        LOGGER.debug("Registered Jupiter 2 upload card resource at %s", url)
 
     @staticmethod
     def _get_resource_version(url: str) -> str:
@@ -217,7 +178,7 @@ class Jupiter2CardRegistration:
                 LOGGER.debug("Removed Jupiter 2 upload card resource")
 
 
-def setup_ws_bridge(
+async def setup_ws_bridge(
     hass: HomeAssistant,
     entry: ElegooPrinterConfigEntry,  # noqa: ARG001
 ) -> None:
@@ -228,7 +189,6 @@ def setup_ws_bridge(
     2. Creates/updates the Lovelace resource so the card is available without
        manual setup.
     """
-    LOGGER.info("Setting up Jupiter 2 upload card")
     static_dir = _static_dir()
     card_path = static_dir / _CARD_FILENAME
 
@@ -236,26 +196,23 @@ def setup_ws_bridge(
         LOGGER.warning("Jupiter 2 upload card not found at %s", card_path)
         return
 
-    LOGGER.info("Jupiter 2 upload card found at %s, registering...", card_path)
-
-    # Fire-and-forget: the registration is async but setup is sync.
-    # The card works without registration, so failures are logged, not raised.
-    hass.async_create_background_task(
-        Jupiter2CardRegistration(hass).async_register(),
-        "jupiter2-card-registration",
-    )
+    # Await this so config-entry setup cannot finish before the Lovelace resource
+    # has been persisted. async_register handles errors because the printer itself
+    # remains usable without the optional card.
+    await Jupiter2CardRegistration(hass).async_register()
 
 
-def teardown_ws_bridge(
+async def teardown_ws_bridge(
     hass: HomeAssistant,
     entry: ElegooPrinterConfigEntry,  # noqa: ARG001
 ) -> None:
     """
-    Clean up the Lovelace resource on unload (best-effort).
+    Clean up the Lovelace resource after the last Jupiter 2 entry is removed.
 
     The entry parameter is kept for API consistency with setup_ws_bridge.
     """
-    hass.async_create_background_task(
-        Jupiter2CardRegistration(hass).async_unregister(),
-        "jupiter2-card-unregistration",
-    )
+    try:
+        await Jupiter2CardRegistration(hass).async_unregister()
+    except Exception:
+        # Resource cleanup must not make config-entry removal fail.
+        LOGGER.exception("Failed to remove the Jupiter 2 upload card")

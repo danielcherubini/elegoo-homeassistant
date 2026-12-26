@@ -594,10 +594,6 @@ async def _async_test_connection(  # noqa: PLR0912, PLR0915
         )
         return printer_object
     if printer_object.transport_type == TransportType.JUPITER_HTTP:
-        LOGGER.info(
-            "Using Jupiter 2 HTTP transport for printer %s during config flow",
-            printer_object.name,
-        )
         j2_client = Jupiter2Client(
             printer_ip=printer_object.ip_address or "",
             logger=LOGGER,
@@ -620,10 +616,6 @@ async def _async_test_connection(  # noqa: PLR0912, PLR0915
                 await j2_client.disconnect()
         printer_object.mqtt_broker_enabled = False
         printer_object.proxy_enabled = False
-        LOGGER.debug(
-            "Successfully tested Jupiter 2 printer %s connection",
-            printer_object.name,
-        )
         return printer_object
     LOGGER.info(
         "Using WebSocket/SDCP protocol for printer %s during config flow",
@@ -1170,10 +1162,6 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             if self.selected_printer:
                 # Check if printer uses Jupiter 2 HTTP transport
                 if self.selected_printer.transport_type == TransportType.JUPITER_HTTP:
-                    LOGGER.info(
-                        "Jupiter 2 printer selected from discovery: %s",
-                        self.selected_printer.name,
-                    )
                     return await self.async_step_jupiter2_options()
 
                 # Check if printer uses CC2 MQTT transport
@@ -1340,7 +1328,7 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         LOGGER.info("Routing to CC2 auth flow for proxy entry")
         return await self.async_step_cc2_auth_check()
 
-    async def async_step_manual_ip(  # noqa: PLR0911, PLR0912, PLR0915
+    async def async_step_manual_ip(  # noqa: PLR0911, PLR0912
         self,
         user_input: dict[str, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
@@ -1441,10 +1429,6 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 )
                 if j2_printers:
                     printer_object = j2_printers[0]
-                    LOGGER.info(
-                        "Found Jupiter 2 printer via HTTP discovery: %s",
-                        printer_object.name,
-                    )
 
             if not printer_object:
                 LOGGER.warning("No printer found at IP address: %s", ip_address)
@@ -1460,7 +1444,6 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
                 # Route based on transport type
                 if printer_object.transport_type == TransportType.JUPITER_HTTP:
-                    LOGGER.info("Routing to Jupiter 2 options for manual IP entry")
                     return await self.async_step_jupiter2_options()
 
                 if printer_object.transport_type == TransportType.CC2_MQTT:
