@@ -169,7 +169,7 @@ class Jupiter2Client:
                 "Failed to login to Jupiter 2 printer %s", printer.name
             )
             await self._close_http()
-            return False
+            raise
 
         self._is_connected = True
         self._consecutive_failures = 0

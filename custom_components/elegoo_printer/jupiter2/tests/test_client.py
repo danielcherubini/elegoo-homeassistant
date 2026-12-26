@@ -90,8 +90,8 @@ class TestJupiter2ClientLogin:
             client_factory=lambda **kwargs: fake_http,
         )
 
-        connected = await client.connect_printer(printer)
-        assert connected is False
+        with pytest.raises(ElegooPrinterConnectionError):
+            await client.connect_printer(printer)
         assert client.is_connected is False
         assert client.api_key is None
 
@@ -107,8 +107,8 @@ class TestJupiter2ClientLogin:
             client_factory=lambda **kwargs: fake_http,
         )
 
-        connected = await client.connect_printer(printer)
-        assert connected is False
+        with pytest.raises(ElegooPrinterConnectionError):
+            await client.connect_printer(printer)
         assert client.is_connected is False
 
     @pytest.mark.asyncio
@@ -123,8 +123,8 @@ class TestJupiter2ClientLogin:
             client_factory=lambda **kwargs: fake_http,
         )
 
-        connected = await client.connect_printer(printer)
-        assert connected is False
+        with pytest.raises(ElegooPrinterConnectionError):
+            await client.connect_printer(printer)
         assert client.is_connected is False
 
     @pytest.mark.asyncio

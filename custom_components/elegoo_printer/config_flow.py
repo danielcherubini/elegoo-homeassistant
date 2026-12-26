@@ -46,10 +46,12 @@ from .const import (
     WEBSOCKET_PORT,
 )
 from .gcode import printer_download_supported
+from .jupiter2.client import Jupiter2Client
 from .jupiter2.discovery import JupiterDiscovery
 from .sdcp.exceptions import (
     ElegooConfigFlowConnectionError,
     ElegooConfigFlowGeneralError,
+    ElegooPrinterConnectionError,
 )
 from .sdcp.models.enums import PrinterType, ProtocolVersion, TransportType
 from .sdcp.models.printer import Printer
@@ -596,31 +598,33 @@ async def _async_test_connection(  # noqa: PLR0912, PLR0915
             "Using Jupiter 2 HTTP transport for printer %s during config flow",
             printer_object.name,
         )
-        from .jupiter2.client import Jupiter2Client  # noqa: PLC0415
-
         j2_client = Jupiter2Client(
             printer_ip=printer_object.ip_address or "",
             logger=LOGGER,
             printer=printer_object,
         )
         try:
-            connected = await j2_client.connect_printer(printer_object)
-            if not connected:
-                msg = (
-                    f"Failed to authenticate with Jupiter 2 printer"
-                    f" {printer_object.name}"
-                )
-                raise ElegooConfigFlowConnectionError(msg)
-            printer_object.mqtt_broker_enabled = False
-            printer_object.proxy_enabled = False
-            LOGGER.debug(
-                "Successfully tested Jupiter 2 printer %s connection",
-                printer_object.name,
+            await j2_client.connect_printer(printer_object)
+        except ElegooPrinterConnectionError as exc:
+            # The login error already includes the binder IP from the
+            # printer's msg field (e.g. "IP already bound by 192.168.1.34").
+            msg = (
+                f"Cannot connect to Jupiter 2 printer "
+                f"{printer_object.name}: {exc}. "
+                f"Disconnect the other app or power-cycle "
+                f"the printer, then retry."
             )
-            return printer_object
+            raise ElegooConfigFlowConnectionError(msg) from exc
         finally:
             if j2_client.is_connected:
                 await j2_client.disconnect()
+        printer_object.mqtt_broker_enabled = False
+        printer_object.proxy_enabled = False
+        LOGGER.debug(
+            "Successfully tested Jupiter 2 printer %s connection",
+            printer_object.name,
+        )
+        return printer_object
     LOGGER.info(
         "Using WebSocket/SDCP protocol for printer %s during config flow",
         printer_object.name,
