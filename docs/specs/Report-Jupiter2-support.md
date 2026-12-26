@@ -268,8 +268,13 @@ after the 27 MB test upload.
 
 `GET /api/history` returned 33 tasks on the test printer. Records contained
 `id`, `uuid`, `name`, `path`, `start_time` (Unix time), `time` (seconds), `layer`,
-`volume` (mm³), `state_id`, `state_str` and a 116 × 116 JPEG in `image_b64`
-with `image_w` and `image_h`.
+`volume` (mm³), `state_id`, `state_str` and a 116 × 116 thumbnail in `image_b64`
+with `image_w` and `image_h`. A live running-job response confirmed that the
+decoded payload is **26,912 bytes of little-endian RGB565 pixels**, not a JPEG.
+The earlier JPEG classification was incorrect and caused the broken image link.
+The client converts these pixels to PNG in an executor and caches conversions.
+Already encoded JPEG/PNG thumbnails retain their actual MIME type. Invalid
+base64, inconsistent dimensions and unreadable images remain absent.
 
 The history cache uses the UUID or record ID and computes the end time from
 start plus duration when available. The printer distinguishes completed (0),
@@ -279,7 +284,7 @@ Live status supplies a filename-based task ID that can differ from a history
 UUID. The current-task lookup matches the filename and active or finished
 state before creating a synthetic record. Among repeated filenames it uses
 the newest start timestamp. The matched history record retains its UUID,
-timestamps, JPEG and slice details. An active print with only completed
+timestamps, thumbnail and slice details. An active print with only completed
 history of the same name gets a synthetic fallback until matching history
 arrives.
 
@@ -560,7 +565,7 @@ require a numeric sensor state can no longer use these text states directly.
 | Stop Print | Available when machine status is printing or print status is paused |
 | Camera | Standard resin camera entity using FFmpeg. Setup chooses the initial enabled state. |
 | Chamber Snapshot | Jupiter 2 image entity with the same initial enabled setting as the camera. Open it, refresh or reopen to capture one frame. |
-| History and thumbnails | Cover Image shows the slicer's model preview, using the current print's history details or the latest history entry while idle. It publishes an image link only after a thumbnail is loaded. New jobs clear the previous model's image and refresh when their history details arrive. The image platform registers it for Jupiter HTTP independently of its V1 protocol designation. History JPEGs use `data:image/jpeg;base64,` URLs that the shared API decodes locally. There is no separate Jupiter 2 print-history sensor. |
+| History and thumbnails | Cover Image shows the slicer's model preview, using the current print's history details or the latest history entry while idle. It publishes an image link only after a thumbnail is loaded. New jobs clear the previous model's image and refresh when their history details arrive. The image platform registers it for Jupiter HTTP independently of its V1 protocol designation. Raw RGB565 thumbnails are converted to PNG data URLs that the shared API decodes locally. There is no separate Jupiter 2 print-history sensor. |
 | Printer files | Listing and deletion exist as client methods. The CC2 file selector and cleanup service do not apply to this printer. |
 
 The dedicated Jupiter 2 button set excludes FDM controls. Upload and start are
@@ -583,7 +588,7 @@ browser upload and sensor changes were checked separately.
 | Camera | Captured a 92 KB JPEG from the H.264 1280 × 720 stream at 30 fps. The camera also worked while idle. |
 | Storage and listing | `/api/space` returned about 5.2 GB free. The port 80 listing showed the three original files and the subsequent upload. |
 | Upload | A 27 MB file reached the printer in six chunks. The printer confirmed completion and listed the file. |
-| History | 33 entries with 116 × 116 JPEG thumbnails |
+| History | 33 entries with 116 × 116 thumbnails. A running-job image response was confirmed as raw RGB565 and successfully decoded into PNG using the corrected client helper. |
 | Print start | HTTP server crashed twice and required reboot. |
 | Pause, resume, stop and delete | No live result. Pause, resume and stop were not exercised after the crash. File deletion was intentionally left untested. |
 
@@ -615,14 +620,15 @@ make lint
 make test
 ```
 
-Formatting and lint passed. The full suite reported **1,399 passed, 12 warnings**
-and no failures. The **191 Jupiter 2 tests** below are included in that total.
+Formatting and lint passed. The full suite reported **1,414 passed, 12 warnings**
+and no failures. The **206 Jupiter 2 tests** below are included in that total.
 
 | Module in `jupiter2/tests/` | Tests | Scope |
 | --- | ---: | --- |
 | `test_status_mapping.py` | 70 | Status codes, resin warning-state validation, lowering progress, stale-progress guards, layers, temperatures, film counters, light labels, duration text, free-storage unit conversion, attributes and unchanged behavior for other printers |
 | `test_client.py` | 34 | Login, binding refusal, coordinator polling, authentication recovery, failed-logout unload, disconnect cancellation and cleanup, request bodies, session loss, JPEG decoding, current-task matching, repeated filenames, refresh and fallback |
-| `test_cover_image.py` | 8 | Idle history preview, missing thumbnails, new-job cache clearing, history arrival, active jobs without filenames, other transports and refresh cleanup |
+| `test_cover_image.py` | 9 | Idle history preview, missing thumbnails, new-job cache clearing, history arrival, running-job RGB565 decoding, active jobs without filenames, other transports and refresh cleanup |
+| `test_thumbnail.py` | 14 | RGB565 channels and pixel order, JPEG/PNG compatibility, invalid dimensions, malformed image data and raw pixels resembling a JPEG signature |
 | `test_discovery.py` | 7 | Directed discovery, missing camera, unreachable host, invalid responses and list conversion |
 | `test_upload.py` | 12 | Single and multiple chunks, headers, empty or missing files, failed completion, HTTP errors, abort after a lost start reply and original-error preservation when abort fails |
 | `test_upload_service.py` | 35 | Admin checks, allowed directories, traversal and symlinks, frontend upload IDs, source validation, byte order, checksum, cleanup, login refusal, optional print start and preserved host files |

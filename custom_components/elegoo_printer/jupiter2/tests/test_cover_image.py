@@ -124,6 +124,37 @@ async def test_active_print_without_filename_does_not_show_last_job(cover):
     assert cover.entity.entity_picture is None
 
 
+async def test_running_job_serves_decodable_rgb565_history(cover):
+    """Exercise the measured 116x116 raw format through history, API and entity."""
+    raw = bytes.fromhex("00f8") * (116 * 116)
+    assert len(raw) == 26912
+    cover.client.get_print_history.return_value = [
+        {
+            **cover.record,
+            "state_id": 1,
+            "image_b64": base64.b64encode(raw).decode(),
+            "image_w": 116,
+            "image_h": 116,
+        }
+    ]
+    cover.client.printer_data.status = JupiterStatusMapper.map_status(
+        {},
+        {"status": {"PrintInfo": {"Status": 14, "Filename": "model.goo"}}},
+        PrinterType.RESIN,
+    )
+    await cover.client.async_get_printer_historical_tasks()
+    await cover.entity.async_update()
+    content = await cover.entity.async_image()
+    assert cover.entity.content_type == "image/png"
+    assert cover.entity.entity_picture is not None
+    with PillowImage.open(BytesIO(content)) as decoded:
+        decoded.load()
+        assert decoded.format == "PNG"
+        assert decoded.size == (116, 116)
+        assert decoded.getpixel((0, 0)) == (255, 0, 0)
+    cover.api._fetch_thumbnail_from_url.assert_not_awaited()
+
+
 @pytest.mark.parametrize("transport", [TransportType.WEBSOCKET, TransportType.CC2_MQTT])
 async def test_other_transports_keep_current_task_selection(cover, transport):
     """Only Jupiter gains the idle history fallback."""

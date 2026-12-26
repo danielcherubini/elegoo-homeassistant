@@ -58,6 +58,7 @@ from .const import (
     LOGGER,
 )
 from .models import JupiterStatusMapper
+from .thumbnail import history_thumbnails
 
 if TYPE_CHECKING:
     from custom_components.elegoo_printer.sdcp.models.video import ElegooVideo
@@ -500,8 +501,9 @@ class Jupiter2Client:
             return
         if not raw:
             return
+        thumbnails = await asyncio.to_thread(history_thumbnails, raw)
         history: dict[str, PrintHistoryDetail] = {}
-        for entry in raw:
+        for entry, thumbnail in zip(raw, thumbnails, strict=True):
             task_id = str(entry.get("uuid", entry.get("id", "")))
             if not task_id:
                 continue
@@ -514,7 +516,6 @@ class Jupiter2Client:
             end_time = (
                 begin_time + duration if begin_time is not None and duration else None
             )
-            image_b64 = entry.get("image_b64")
             history[task_id] = PrintHistoryDetail(
                 {
                     "TaskId": task_id,
@@ -523,9 +524,7 @@ class Jupiter2Client:
                     "BeginTime": begin_time,
                     "EndTime": end_time,
                     "AlreadyPrintLayer": entry.get("layer", 0),
-                    "Thumbnail": (
-                        f"data:image/jpeg;base64,{image_b64}" if image_b64 else None
-                    ),
+                    "Thumbnail": thumbnail,
                     "SliceInformation": {
                         "total_layer_numbers": entry.get("layer"),
                         "volume": entry.get("volume"),
