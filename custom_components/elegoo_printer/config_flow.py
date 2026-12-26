@@ -1560,9 +1560,13 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 )
                 await self.async_set_unique_id(unique_id=validated_printer.id)
                 self._abort_if_unique_id_configured()
+                printer_data = validated_printer.to_dict()
+                printer_data[CONF_RTSP_TRANSPORT] = user_input.get(
+                    CONF_RTSP_TRANSPORT, DEFAULT_RTSP_TRANSPORT
+                )
                 return self.async_create_entry(
                     title=validated_printer.name or "Elegoo Printer",
-                    data=validated_printer.to_dict(),
+                    data=printer_data,
                 )
             except ElegooConfigFlowConnectionError as exception:
                 LOGGER.error("Connection error: %s", exception)
@@ -1589,6 +1593,14 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                             else False
                         ),
                     ): selector.BooleanSelector(selector.BooleanSelectorConfig()),
+                    vol.Required(
+                        CONF_RTSP_TRANSPORT, default=DEFAULT_RTSP_TRANSPORT
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=["tcp", "udp"],
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                 }
             ),
             errors=_errors,
