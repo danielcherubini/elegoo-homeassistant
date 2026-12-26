@@ -145,7 +145,7 @@ jupiter2_upload:
           accept: ".goo,.ctb"
     file_path:
       name: File path on Home Assistant
-      description: Absolute path on the Home Assistant host. Leave blank if you selected a file.
+      description: Absolute path in a directory allowed by Home Assistant. Requires an administrator or an internal automation. Leave blank if you selected a file.
       example: "/config/prints/model.goo"
       required: false
       selector:

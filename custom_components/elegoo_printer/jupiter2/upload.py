@@ -159,10 +159,10 @@ async def upload_file(  # noqa: PLR0913
 
     total_chunks = (size + JUPITER_UPLOAD_CHUNK_SIZE - 1) // JUPITER_UPLOAD_CHUNK_SIZE
 
-    await _upload_start(session, base_url, api_key)
-
     bytes_sent = 0
     try:
+        await _upload_start(session, base_url, api_key)
+
         for chunk_index in range(1, total_chunks + 1):
             offset = (chunk_index - 1) * JUPITER_UPLOAD_CHUNK_SIZE
             chunk = await asyncio.get_running_loop().run_in_executor(

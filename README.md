@@ -237,7 +237,20 @@ filename unless you enter another one. Printing stays off by default.
 Home Assistant needs temporary space for the file. The card sends up to 50 MiB
 at a time, and the service removes the temporary files after success or failure.
 Automations can still pass `file_path` to `elegoo_printer.jupiter2_upload` to
-read an existing file on the Home Assistant host. That file is preserved.
+read an existing file on the Home Assistant host. User-triggered host-path
+uploads require an administrator. Internal automations are also permitted.
+The resolved file must be inside a directory Home Assistant allows, and
+the original is preserved. For a dedicated print directory, add this under
+your existing `homeassistant:` configuration and restart Home Assistant.
+
+```yaml
+homeassistant:
+  allowlist_external_dirs:
+    - "/config/prints"
+```
+
+Allow only the print directory. Browser-selected uploads require no directory
+configuration.
 
 **Network Requirements:**
 - Printer and Home Assistant must be on the same network/subnet

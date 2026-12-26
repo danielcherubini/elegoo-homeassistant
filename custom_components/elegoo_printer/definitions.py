@@ -47,7 +47,9 @@ from .sdcp.models.enums import (
 
 _FDM_STATUS_THRESHOLD = 100
 _RESIN_PRINT_STATUS_OPTIONS: list[str] = [
-    s.name.lower() for s in ElegooPrintStatus if s.value < _FDM_STATUS_THRESHOLD
+    s.name.lower()
+    for s in ElegooPrintStatus
+    if s.value < _FDM_STATUS_THRESHOLD or s is ElegooPrintStatus.UNRECOGNIZED
 ]
 _FDM_PRINT_STATUS_OPTIONS: list[str] = [s.name.lower() for s in ElegooPrintStatus]
 

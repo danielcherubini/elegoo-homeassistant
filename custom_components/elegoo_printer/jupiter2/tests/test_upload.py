@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 import tempfile
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
+import aiohttp
 import pytest
 
 from custom_components.elegoo_printer.jupiter2.const import (
@@ -56,6 +57,50 @@ def _make_fake_session(responses: list[dict] | None = None) -> MagicMock:
 
 class TestUploadFile:
     """Test the upload_file function."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("start_error", "expected_error"),
+        [
+            (TimeoutError("start reply lost"), TimeoutError),
+            (
+                aiohttp.ServerDisconnectedError("start reply lost"),
+                ElegooPrinterConnectionError,
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("stop_fails", [False, True])
+    async def test_upload_aborts_when_start_reply_is_lost(
+        self, tmp_path, start_error, expected_error, stop_fails
+    ):
+        """An uncertain start is aborted without masking the original failure."""
+        path = tmp_path / "test.ctb"
+        path.write_bytes(b"test-data")
+        start_response = MagicMock()
+        start_response.__aenter__ = AsyncMock(side_effect=start_error)
+        stop_response = MagicMock()
+        stop_response.__aenter__ = AsyncMock(
+            side_effect=TimeoutError("stop reply lost") if stop_fails else None
+        )
+        session = MagicMock()
+        session.post.side_effect = [start_response, stop_response]
+
+        with pytest.raises(expected_error) as raised:
+            await upload_file(
+                session,
+                "http://192.168.1.100:8080",
+                "api-key",
+                str(path),
+                "test.ctb",
+            )
+
+        assert raised.value is start_error or raised.value.__cause__ is start_error
+        assert [call.args[0] for call in session.post.call_args_list] == [
+            "http://192.168.1.100:8080/api/upload/start",
+            "http://192.168.1.100:8080/api/upload/stop",
+        ]
+        assert session.post.call_args.kwargs["headers"]["x-api-key"] == "api-key"
+        stop_response.__aenter__.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_upload_success_single_chunk(self):

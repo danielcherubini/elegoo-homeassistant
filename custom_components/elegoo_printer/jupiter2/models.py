@@ -198,8 +198,16 @@ class JupiterStatusMapper:
 
         # Progress
         result.progress = None
+        # Lower shares the LOADING display label with preparation, but it
+        # occurs during the print cycle. Treat only this raw state as active
+        # for progress, retaining the shared helper's bounds and idle guard.
+        progress_status = (
+            ElegooPrintStatus.PRINTING
+            if raw_status == JUPITER5_PRINT_LOWER
+            else result.status
+        )
         result.percent_complete = compute_percent_complete(
-            result.status,
+            progress_status,
             printer_type,
             result.progress,
             result.current_layer,
@@ -262,8 +270,8 @@ class JupiterStatusMapper:
                 # PrinterAttributes field names exactly.
                 "MaximumVideoStreamAllowed": 1,
                 "NumberOfVideoStreamConnected": 0,
-                # Remaining storage (bytes from GET /api/space)
-                "RemainingMemory": free_space if free_space is not None else 0,
+                # GET /api/space reports bytes; the shared model/sensor uses bits.
+                "RemainingMemory": free_space * 8 if free_space is not None else 0,
             }
         }
         return PrinterAttributes(attrs_dict)

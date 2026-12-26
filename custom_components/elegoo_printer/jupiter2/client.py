@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import UTC, datetime
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -66,6 +68,11 @@ _USER_AGENT = "elegoo-homeassistant"
 _HTTP_OK = 200
 _HTTP_ERROR_THRESHOLD = 400
 _LOGIN_SUCCESS_CODE = 200
+_TASK_STATUS_ACTIVE = 4
+
+
+class JupiterLoginRefusedError(ElegooPrinterConnectionError):
+    """The printer answered login but refused authenticated access."""
 
 
 class Jupiter2Client:
@@ -100,6 +107,7 @@ class Jupiter2Client:
         self.api_key: str | None = None
         # The printer has a single upload session for all chunks.
         self.upload_lock = asyncio.Lock()
+        self._login_lock = asyncio.Lock()
         self.client_ip: str | None = None
         self._http: httpx.AsyncClient | None = None
         self._is_connected = False
@@ -115,8 +123,18 @@ class Jupiter2Client:
 
     @property
     def is_connected(self) -> bool:
-        """Return true if the client holds a valid session."""
+        """Return whether HTTP polling is connected, independently of login."""
         return self._is_connected and self._http is not None
+
+    async def ensure_authenticated(self) -> str:
+        """Acquire a key for an authenticated operation, preserving status access."""
+        async with self._login_lock:
+            if self.api_key:
+                return self.api_key
+            if not self.is_connected:
+                msg = "Printer not connected"
+                raise ElegooPrinterNotConnectedError(msg)
+            return await self._login()
 
     def _base_url(self) -> str:
         """Return the printer's HTTP base URL (proxy host when configured)."""
@@ -138,13 +156,13 @@ class Jupiter2Client:
 
     async def connect_printer(self, printer: Printer) -> bool:
         """
-        Open a session with the printer: login, store the api key.
+        Connect for HTTP polling and attempt to acquire authenticated access.
 
         Arguments:
             printer: The Printer object to connect to.
 
         Returns:
-            True if the login succeeded, False otherwise.
+            True if login or unauthenticated status polling succeeded.
 
         """
         if self.is_connected:
@@ -157,14 +175,24 @@ class Jupiter2Client:
 
         self._http = self._make_http()
         try:
-            await self._login()
+            try:
+                await self._login()
+            except JupiterLoginRefusedError as err:
+                # A refused binding still permits /info and /status. Verify
+                # both before allowing setup and the coordinator to proceed.
+                self._is_connected = True
+                await self.refresh_status()
+                self.logger.info("Jupiter 2 connected for status polling only: %s", err)
         except ElegooPrinterConnectionError:
             self.logger.exception(
-                "Failed to log in to Jupiter 2 printer %s at %s:%s",
+                "Failed to connect to Jupiter 2 printer %s at %s:%s",
                 printer.name,
                 self.printer_ip,
                 JUPITER_HTTP_PORT,
             )
+            self._is_connected = False
+            self.api_key = None
+            self.client_ip = None
             await self._close_http()
             raise
 
@@ -205,7 +233,7 @@ class Jupiter2Client:
         except (httpx.HTTPError, OSError) as err:
             self.logger.debug("Error closing Jupiter 2 http client: %r", err)
 
-    async def _login(self) -> None:
+    async def _login(self) -> str:
         """GET /login with the X-Client-IP header; store the returned key."""
         # The printer expects to see our address on the segment it shares
         # with us; resolve it the same way the rest of the integration does.
@@ -232,8 +260,13 @@ class Jupiter2Client:
             # app (Lychee, SatelLite) may hold the session.
             msg = body.get("msg") or body.get("message") or "no message"
             error_msg = f"Printer refused the login (code={code}): {msg}"
+            self.api_key = None
+            self.client_ip = None
+            if isinstance(code, int) and code != _LOGIN_SUCCESS_CODE:
+                raise JupiterLoginRefusedError(error_msg)
             raise ElegooPrinterConnectionError(error_msg)
         self.api_key = api_key
+        return api_key
 
     # ------------------------------------------------------------------
     # HTTP plumbing
@@ -298,10 +331,7 @@ class Jupiter2Client:
         """
         headers: dict[str, str] = {}
         if auth:
-            if not self.api_key:
-                msg = "No api key: the session is not logged in"
-                raise ElegooPrinterNotConnectedError(msg)
-            headers[JUPITER_HEADER_API_KEY] = self.api_key
+            headers[JUPITER_HEADER_API_KEY] = await self.ensure_authenticated()
             if form_data is not None:
                 headers["Content-Type"] = _CONTENT_TYPE
 
@@ -397,12 +427,14 @@ class Jupiter2Client:
         self._note_success()
 
         # Fetch free space (auth required) — best effort, None on failure.
-        try:
-            space_body = await self._request("GET", JUPITER_ROUTE_SPACE, auth=True)
-            space = space_body.get("space")
-            free_space = int(space) if isinstance(space, (int, float)) else None
-        except (ElegooPrinterConnectionError, ElegooPrinterNotConnectedError):
-            free_space = None
+        free_space = None
+        if self.api_key:
+            try:
+                space_body = await self._request("GET", JUPITER_ROUTE_SPACE, auth=True)
+                space = space_body.get("space")
+                free_space = int(space) if isinstance(space, (int, float)) else None
+            except (ElegooPrinterConnectionError, ElegooPrinterNotConnectedError):
+                pass
 
         self.printer_data.status = JupiterStatusMapper.map_status(
             info, status, self.printer.printer_type
@@ -473,7 +505,7 @@ class Jupiter2Client:
             # state_id: 0=completed, 1=printing, 2=canceled, 3=error
             # Map to SDCP TaskStatus: 1=done, 4=active
             state_id = entry.get("state_id", 0)
-            task_status = 4 if state_id == 1 else 1
+            task_status = _TASK_STATUS_ACTIVE if state_id == 1 else 1
             begin_time = entry.get("start_time")
             duration = entry.get("time", 0)
             end_time = (
@@ -488,7 +520,9 @@ class Jupiter2Client:
                     "BeginTime": begin_time,
                     "EndTime": end_time,
                     "AlreadyPrintLayer": entry.get("layer", 0),
-                    "Thumbnail": image_b64,
+                    "Thumbnail": (
+                        f"data:image/jpeg;base64,{image_b64}" if image_b64 else None
+                    ),
                     "SliceInformation": {
                         "total_layer_numbers": entry.get("layer"),
                         "volume": entry.get("volume"),
@@ -500,12 +534,7 @@ class Jupiter2Client:
             self.printer_data.print_history = history
 
     async def async_get_printer_current_task(self) -> PrintHistoryDetail | None:
-        """
-        Build a PrintHistoryDetail from the live status cache.
-
-        The protocol has no task listing, so the "history" is a single entry
-        for the job that is running (or finished) right now.
-        """
+        """Use matching history details before synthesizing a live-status task."""
         if self.printer_data.status is None:
             return None
         print_info = self.printer_data.status.print_info
@@ -514,16 +543,44 @@ class Jupiter2Client:
         task_id = print_info.task_id
         if not task_id:
             return None
-        task = self.printer_data.print_history.get(task_id)
+        history = self.printer_data.print_history
+        task = history.get(task_id)
+        if task is not None and not task_id.startswith("jupiter2_"):
+            return task
+
+        # Live status uses a filename-derived ID, while history uses UUIDs.
+        # Match state as well as name so a new run cannot inherit the details
+        # of an older completed print of the same file.
+        filename = PurePosixPath(print_info.filename).name
+        active = self._print_active(print_info)
+        matches = [
+            candidate
+            for candidate in history.values()
+            if candidate is not None
+            and candidate.task_id
+            and not candidate.task_id.startswith("jupiter2_")
+            and candidate.task_name
+            and PurePosixPath(candidate.task_name).name == filename
+            and (candidate.task_status == _TASK_STATUS_ACTIVE) == active
+        ]
+        if matches:
+            return max(
+                matches,
+                key=lambda candidate: candidate.begin_time
+                or datetime.min.replace(tzinfo=UTC),
+            )
+
         if task is None:
             task = PrintHistoryDetail(
                 {
                     "TaskId": task_id,
                     "TaskName": print_info.filename,
-                    "TaskStatus": 4 if self._print_active(print_info) else 1,
+                    "TaskStatus": _TASK_STATUS_ACTIVE if active else 1,
                 }
             )
             self.printer_data.print_history[task_id] = task
+        else:
+            task.task_status = _TASK_STATUS_ACTIVE if active else 1
         return task
 
     @staticmethod
@@ -576,7 +633,7 @@ class Jupiter2Client:
             # the binding yet, attempt a login so the stream actually flows.
             if not self.api_key and self._http is not None:
                 try:
-                    await self._login()
+                    await self.ensure_authenticated()
                 except ElegooPrinterConnectionError:
                     self.logger.debug(
                         "Could not acquire session for camera; "

@@ -77,8 +77,9 @@ async def snapshot(hass, entry, monkeypatch):
     monkeypatch.setattr(printer_camera, "async_get_image", grab)
     add = MagicMock()
     await image.async_setup_entry(hass, entry, add)
-    (entity,) = add.call_args.args[0]
-    add.assert_called_once_with([entity])
+    (entity,) = add.call_args_list[0].args[0]
+    assert isinstance(entity, image.ChamberSnapshot)
+    assert not add.call_args_list[0].kwargs.get("update_before_add", False)
     entity.hass = hass
     entity.entity_id = "image.workshop_chamber_snapshot"
     return SimpleNamespace(
@@ -150,6 +151,7 @@ async def test_snapshot_preserves_full_resolution_jpeg(snapshot):
         ({}, {}, "tcp"),
         ({CONF_RTSP_TRANSPORT: "udp"}, {}, "udp"),
         ({CONF_RTSP_TRANSPORT: "udp"}, {CONF_RTSP_TRANSPORT: "tcp"}, "tcp"),
+        ({CONF_RTSP_TRANSPORT: "tcp"}, {CONF_RTSP_TRANSPORT: "udp"}, "udp"),
     ],
 )
 async def test_snapshot_transport(snapshot, entry, data, options, expected):
@@ -169,6 +171,50 @@ async def test_snapshot_transport(snapshot, entry, data, options, expected):
     ]
     snapshot.client.set_printer_video_stream.assert_awaited_once_with(enable=False)
     assert snapshot.live._transient_viewers == 0
+
+
+@pytest.mark.parametrize(
+    ("data", "options", "expected"),
+    [
+        ({}, {}, "udp"),
+        ({CONF_RTSP_TRANSPORT: "tcp"}, {}, "tcp"),
+        ({CONF_RTSP_TRANSPORT: "udp"}, {CONF_RTSP_TRANSPORT: "tcp"}, "tcp"),
+        ({CONF_RTSP_TRANSPORT: "tcp"}, {CONF_RTSP_TRANSPORT: "udp"}, "udp"),
+        ({CONF_RTSP_TRANSPORT: "tcp"}, {CONF_CAMERA_ENABLED: True}, "tcp"),
+    ],
+)
+async def test_live_camera_uses_saved_transport(  # noqa: PLR0913
+    hass, entry, monkeypatch, data, options, expected
+):
+    """A camera created after reload passes the saved selection to FFmpeg."""
+    entry.data.update(data)
+    entry.options.update(options)
+    live = printer_camera.ElegooStreamCamera(
+        hass, entry.runtime_data.coordinator, PRINTER_FFMPEG_CAMERAS[0]
+    )
+    live.hass = hass
+    live.entity_id = "camera.workshop"
+    live._ensure_stream_enabled = AsyncMock()
+    live._get_stream_url = AsyncMock(return_value="rtsp://192.0.2.1:8554/workshop")
+    live._disable_stream = AsyncMock()
+    hass.data[printer_camera.DOMAIN] = SimpleNamespace(
+        binary="ffmpeg", ffmpeg_stream_content_type="multipart/x-mixed-replace"
+    )
+    process = MagicMock()
+    process.open_camera = AsyncMock()
+    process.get_reader = AsyncMock()
+    process.close = AsyncMock()
+    monkeypatch.setattr(
+        printer_camera, "ElegooCameraMjpeg", MagicMock(return_value=process)
+    )
+    monkeypatch.setattr(printer_camera, "async_aiohttp_proxy_stream", AsyncMock())
+
+    await live.handle_async_mjpeg_stream(MagicMock())
+
+    process.open_camera.assert_awaited_once_with(
+        live._get_stream_url.return_value,
+        extra_cmd=f"-rtsp_transport {expected} -fflags nobuffer -err_detect ignore_err",
+    )
 
 
 async def test_snapshot_leaves_live_viewer_running(snapshot):

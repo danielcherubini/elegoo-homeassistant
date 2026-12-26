@@ -40,18 +40,20 @@ async def async_setup_entry(
     config_entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Register Jupiter 2 still images or supported printers' cover thumbnails."""
+    """Register chamber snapshots and cover thumbnails for supported printers."""
     coordinator: ElegooDataUpdateCoordinator = config_entry.runtime_data.coordinator
     printer = coordinator.config_entry.runtime_data.api.printer
     if printer.transport_type == TransportType.JUPITER_HTTP:
         # No update_before_add: only a user request should start the camera.
         async_add_entities([ChamberSnapshot(hass, coordinator)])
-        return
 
     protocol_version = printer.protocol_version
-    if protocol_version not in (ProtocolVersion.V3, ProtocolVersion.CC2):
+    if (
+        printer.transport_type != TransportType.JUPITER_HTTP
+        and protocol_version not in (ProtocolVersion.V3, ProtocolVersion.CC2)
+    ):
         LOGGER.debug(
-            "Skipping image entities for non-V3/CC2 printer (protocol: %s)",
+            "Skipping cover images for unsupported printer (protocol: %s)",
             protocol_version,
         )
         return

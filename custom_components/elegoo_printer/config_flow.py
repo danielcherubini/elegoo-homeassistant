@@ -2081,7 +2081,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
         if printer.transport_type == TransportType.MQTT:
             return await self.async_step_mqtt_options(user_input)
         if printer.transport_type == TransportType.JUPITER_HTTP:
-            return await self.async_step_jupiter2_options_flow(user_input)
+            return await self.async_step_jupiter2_options(user_input)
         return await self.async_step_websocket_options(user_input)
 
     async def _async_step_transport_options(  # noqa: PLR0913
@@ -2290,7 +2290,7 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             suggested[CONF_GCODE_PROXY_URL] = ""
         return suggested
 
-    async def async_step_jupiter2_options_flow(
+    async def async_step_jupiter2_options(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
         """Handle options for Jupiter 2 printers."""

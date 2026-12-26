@@ -7,8 +7,9 @@
 The Elegoo Jupiter 2 is a resin MSLA printer that uses the Elegoo5 HTTP/JSON
 API on port 8080. The integration supports manual setup, status polling,
 resin and heater readings, live video, chamber snapshots and file upload over the LAN.
-The printer accepts one authenticated client at a time. A second app holding
-that session can prevent Home Assistant from connecting.
+The printer accepts one authenticated client at a time. While another app
+holds that session, Home Assistant can connect for unauthenticated status
+readings. Uploads and other authenticated operations require the binding.
 
 **Firmware 01.00.02.25** crashed its HTTP server twice during tests of
 `POST /api/print/start`. Leave **Start print after upload** unchecked and start
@@ -20,7 +21,7 @@ on this firmware.
 | Area | Current behavior | What to do |
 | --- | --- | --- |
 | Upload card | The integration registers a versioned Lovelace module. The card accepts a file from the computer running the dashboard. | Add a Manual card using the Jupiter 2 config entry ID. Existing card YAML still works. |
-| File handling | Home Assistant reads temporary parts as one print file and removes them when the service finishes. | Allow temporary space for the full file. Existing `file_path` automations keep their source files. |
+| File handling | Home Assistant reads temporary parts as one print file and removes them when the service finishes. Host paths require admin or internal automation context and a resolved path in an allowed directory. | Allow temporary space for browser uploads. Add the print directory to `allowlist_external_dirs` for existing `file_path` automations. Their source files are preserved. |
 | Print times | Current, Remaining and Total Print Time keep their entity IDs and now show text such as `1 hr 40 mins`. | **Update numeric automations** to read the `minutes`, `seconds` or `milliseconds` attribute. |
 | Chamber Light | The same read-only sensor now displays **On** or **Off**. | Existing on/off triggers still work. |
 | Chamber Snapshot | Opening the image entity captures a still. The refresh icon and reopening the dialog each request a new frame. | Enable **Chamber Camera** and **Chamber Snapshot**. Open the snapshot on the device page. |
@@ -77,15 +78,18 @@ Subsequent authenticated requests carry the key in the `x-api-key` header.
 
 The printer reports the current client IP in `/info` under `binder`. When
 another client owns the session, login can return `code: 400` with
-`IP already bound by <ip>`. The integration includes that message in the
-connection error log. Disconnect the other client cleanly and retry. During
+`IP already bound by <ip>`. The integration logs that status polling remains
+available. For authenticated features, disconnect the other client and retry. During
 testing, closing the app sometimes left the binding in place. If it persists,
 power-cycle the printer when idle. A successful `POST /logout` released it.
 
-The printer answers `/info` and `/status` without a key. Home Assistant still
-tests login during setup, and the coordinator requires a connected client
-before refreshing. A successful manual status request alone does not establish
-that Home Assistant can connect.
+The printer answers `/info` and `/status` without a key. If login is refused,
+setup verifies both endpoints and keeps HTTP connected for the coordinator.
+Status polling skips authenticated storage queries when no key is available
+and does not repeatedly attempt login. Authenticated operations, including
+uploads, retry login on demand and report refusal without interrupting status.
+Three consecutive status failures still mark the printer disconnected.
+Disconnecting without a key closes the HTTP client without sending logout.
 
 ### 2.4 Status fields and mappings
 
@@ -119,11 +123,16 @@ Unit tests exercise the codes, including states that were never observed live.
 | 7 | Stopping | STOPPING |
 | 8 | Unknown1 | STOPPED |
 | 9 | Completed | COMPLETE |
-| 10 | Unknown2 | UNRECOGNIZED (logged) |
+| 10 | Unknown2 | UNRECOGNIZED (logged and accepted by the resin sensor) |
 | 11 | DeviceSelfCheck | HOMING |
-| 12 | Warning | UNRECOGNIZED (logged) |
+| 12 | Warning | UNRECOGNIZED (logged and accepted by the resin sensor) |
 | 13 | Feeding | LOADING |
 | 14 | Exposure | PRINTING |
+
+Lowering keeps the `LOADING` label and preserves layer-based print progress.
+Only the raw Lower state receives this treatment. Idle, Prepare, Feeding and
+Completed do not expose progress from stale layer counts. Missing or invalid
+layer totals leave progress unavailable, and valid percentages stay within 0–100%.
 
 | Printer field | Mapping and interpretation |
 | --- | --- |
@@ -173,13 +182,17 @@ accepts an entire large file in one request.
    `total_chunks` and `x-api-key`. Numbering starts at 1. The last chunk may be
    shorter than 5 MiB.
 5. The printer must confirm `"Upload complete": true` on the last chunk.
-   After a transfer has started, a failure or cancellation triggers a
-   best-effort `POST /api/upload/stop`. The optional print command runs only
-   after the printer confirms the upload.
+   A failure or cancellation during the start request or transfer triggers a
+   best-effort `POST /api/upload/stop`, including when the start reply is lost.
+   A network error during abort preserves the original upload error. The
+   optional print command runs only after the printer confirms the upload.
 
-`GET /api/space` supplies free space during status refresh. The uploader does
-not perform a separate free-space check before sending a file. Section 4.4
-covers temporary storage and cleanup.
+`GET /api/space` supplies free space in bytes during status refresh. The Jupiter
+mapper multiplies this value by eight for the shared `RemainingMemory` model
+and sensor, whose native unit is bits. This preserves the reported capacity
+when Home Assistant converts it to MB or GB. The uploader does not perform a
+separate free-space check before sending a file. Section 4.4 covers temporary
+storage and cleanup.
 
 ### 2.6 Print control
 
@@ -254,7 +267,12 @@ start plus duration when available. The printer distinguishes completed (0),
 printing (1), cancelled (2) and error (3). The current `PrintHistoryDetail`
 mapping groups them into active (4) for printing and done (1) for the rest.
 Live status supplies a filename-based task ID that can differ from a history
-UUID. The current-task lookup creates a record if no matching cache entry exists.
+UUID. The current-task lookup matches the filename and active or finished
+state before creating a synthetic record. Among repeated filenames it uses
+the newest start timestamp. The matched history record retains its UUID,
+timestamps, JPEG and slice details. An active print with only completed
+history of the same name gets a synthetic fallback until matching history
+arrives.
 
 ### 2.10 Printer file deletion
 
@@ -294,8 +312,8 @@ reads the `Light` field from `/status` and exposes a read-only binary sensor.
    containing “Jupiter” select the resin classification. Only the HTTP
    transport selects the Jupiter 2 features.
 3. Choose whether to enable the camera and select TCP or UDP. Setup attempts
-   login and logs out after a successful connection test. A binding failure
-   includes the printer's diagnostic message in the logs.
+   login and logs out after a successful authenticated connection test. If
+   login is refused, verified unauthenticated status access allows setup.
 4. The options flow also exposes the IP address and **Printer is often switched
    off**. With offline setup enabled, entities can remain unavailable until
    the printer is reachable again.
@@ -324,9 +342,11 @@ reads the `Light` field from `/status` and exposes a read-only binary sensor.
   The configured connection and read timeouts for upload requests are 10 and
   30 seconds respectively.
 - [`config_flow.py`](../../custom_components/elegoo_printer/config_flow.py)
-  stores the selected RTSP transport at setup. `camera.py` reads it from the
-  config entry's data for live video and falls back to UDP if absent. For
-  Jupiter 2 stills, FFmpeg receives the transport before the RTSP input.
+  stores the selected RTSP transport at setup and saves changes in entry
+  options. Live video reads options first, then entry data, and falls back to
+  UDP if absent. The existing options update listener reloads the camera so
+  the saved selection reaches FFmpeg. For Jupiter 2 stills, FFmpeg receives
+  the transport before the RTSP input.
   The selection comes from the entry options, then data, then the TCP default.
 
 ### 3.3 Frontend resource registration
@@ -421,12 +441,29 @@ files because it handles multiple requests automatically.
 | --- | --- |
 | `entry_id` | Required. Selects a loaded Jupiter 2 config entry. |
 | `file` | A temporary Home Assistant upload ID or an ordered, nonempty list of distinct IDs. The card supplies these automatically. |
-| `file_path` | An existing file on the Home Assistant host. Use this for automations with a persistent source file. |
+| `file_path` | An absolute path to an existing regular file in a directory allowed by Home Assistant. User callers must be administrators. Internal automations may also use this field. |
 | `file_size` | Optional positive byte count supplied by the card to detect an incomplete transfer. |
 | `filename` | Optional name on the printer. Defaults to the original basename. Paths and control characters are rejected. |
 | `start` | Optional Boolean, default `false`. Requests print start after upload confirmation. |
 
-An existing automation can continue to read a file on the Home Assistant host.
+Host-path uploads check the caller before accessing the filesystem. They resolve
+symlinks and check the result with Home Assistant's `is_allowed_path` before
+opening the file. Renaming the printer destination does not change these checks.
+Relative paths, directories, missing files and paths outside the allowed
+directories are rejected.
+
+An existing automation can continue to read a file on the Home Assistant host
+after its print directory is allowed. Add this to the existing
+`homeassistant:` configuration and restart Home Assistant.
+
+```yaml
+homeassistant:
+  allowlist_external_dirs:
+    - "/config/prints"
+```
+
+Allow only the directory containing print files. The frontend upload-ID path
+requires no directory configuration and remains available to ordinary users.
 
 ```yaml
 action: elegoo_printer.jupiter2_upload
@@ -456,7 +493,7 @@ logical file. It never writes the selected file to `/config/www`.
 | A browser upload fails or Home Assistant rejects the service call before dispatch | The card attempts to delete every acknowledged part using `DELETE /api/file_upload`. |
 | The WebSocket disconnects after submission | The service may still be reading the files. The browser leaves cleanup to the service. |
 | The browser closes before submission or cleanup cannot reach Home Assistant | Unclaimed parts can remain until Home Assistant shuts down or restarts. |
-| The caller supplies `file_path` | The service reads the original in place and never deletes it. |
+| The caller supplies `file_path` | After checking permissions and the resolved directory, the service reads the original in place and never deletes it. |
 
 ## 5. Home Assistant entities and automation migration
 
@@ -514,7 +551,7 @@ require a numeric sensor state can no longer use these text states directly.
 | Stop Print | Available when machine status is printing or print status is paused |
 | Camera | Standard resin camera entity using FFmpeg. Setup chooses the initial enabled state. |
 | Chamber Snapshot | Jupiter 2 image entity with the same initial enabled setting as the camera. Open it, refresh or reopen to capture one frame. |
-| History and thumbnails | The client caches historical tasks and their embedded thumbnails. The V1 image platform skips cover images and the current thumbnail method returns `None`. There is no separate Jupiter 2 print-history sensor. |
+| History and thumbnails | The image platform registers Cover Image for Jupiter HTTP independently of its V1 protocol designation. Current prints match history by filename, state and start time, retaining the printer UUID and details. History JPEGs use `data:image/jpeg;base64,` URLs that the shared API decodes locally. Empty thumbnails stay absent. There is no separate Jupiter 2 print-history sensor. |
 | Printer files | Listing and deletion exist as client methods. The CC2 file selector and cleanup service do not apply to this printer. |
 
 The dedicated Jupiter 2 button set excludes FDM controls. Upload and start are
@@ -569,17 +606,17 @@ make lint
 make test
 ```
 
-Formatting and lint passed. The full suite reported **1,310 passed, 12 warnings**
-and no failures. The **117 Jupiter 2 tests** below are included in that total.
+Formatting and lint passed. The full suite reported **1,375 passed, 12 warnings**
+and no failures. The **176 Jupiter 2 tests** below are included in that total.
 
 | Module in `jupiter2/tests/` | Tests | Scope |
 | --- | ---: | --- |
-| `test_status_mapping.py` | 55 | Status codes, layers, temperatures, film counters, light labels, duration text, attributes and unchanged behavior for other printers |
-| `test_client.py` | 12 | Login, disconnect, polling, request bodies and session loss |
+| `test_status_mapping.py` | 70 | Status codes, resin warning-state validation, lowering progress, stale-progress guards, layers, temperatures, film counters, light labels, duration text, free-storage unit conversion, attributes and unchanged behavior for other printers |
+| `test_client.py` | 27 | Login, binding refusal, coordinator polling, authentication recovery, disconnect, request bodies, session loss, JPEG decoding, current-task matching, repeated filenames, refresh and fallback |
 | `test_discovery.py` | 7 | Directed discovery, missing camera, unreachable host, invalid responses and list conversion |
-| `test_upload.py` | 8 | Single and multiple chunks, headers, empty or missing files, failed completion, HTTP errors and abort |
-| `test_upload_service.py` | 16 | File selection, source validation, byte order, checksum, cleanup on success, rejection and cancellation, optional print start and preserved host files |
-| `test_snapshot.py` | 11 | On-demand capture, JPEG quality, camera renames, RTSP transport, live viewers, concurrent reads, errors, retry and printer selection |
+| `test_upload.py` | 12 | Single and multiple chunks, headers, empty or missing files, failed completion, HTTP errors, abort after a lost start reply and original-error preservation when abort fails |
+| `test_upload_service.py` | 35 | Admin checks, allowed directories, traversal and symlinks, frontend upload IDs, source validation, byte order, checksum, cleanup, login refusal, optional print start and preserved host files |
+| `test_snapshot.py` | 17 | On-demand capture, JPEG quality, camera renames, saved RTSP transport for snapshots and live video, transport fallbacks, live viewers, concurrent reads, errors, retry and printer selection |
 | `test_ws_bridge.py` | 8 | Upload and snapshot registration, version updates, YAML mode, manifest dependencies, transport detection and removal with one or multiple entries |
 
 ## 7. Known limitations and remaining verification

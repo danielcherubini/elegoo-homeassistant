@@ -27,7 +27,13 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_IP_ADDRESS, Platform, UnitOfTime
 from homeassistant.core import SupportsResponse
-from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryError,
+    ConfigEntryNotReady,
+    ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -549,10 +555,40 @@ SERVICE_JUPITER2_UPLOAD_SCHEMA = vol.All(
 )
 
 
+def _validate_jupiter2_upload_path(hass: HomeAssistant, source: str) -> str:
+    """Resolve a regular file inside HA's allowed directories in the executor."""
+    path = Path(source)
+    if not path.is_absolute():
+        msg = "The upload file_path must be absolute."
+        raise ServiceValidationError(msg)
+    try:
+        path = path.resolve(strict=True)
+        if not hass.config.is_allowed_path(str(path)):
+            msg = "Upload directory is not allowed. Configure allowlist_external_dirs."
+            raise ServiceValidationError(msg)
+        if not path.is_file():
+            msg = "The upload file_path must point to a regular file."
+            raise ServiceValidationError(msg)
+    except (OSError, RuntimeError, ValueError) as err:
+        msg = "The upload file_path is not accessible."
+        raise ServiceValidationError(msg) from err
+    return str(path)
+
+
 async def _async_jupiter2_upload(hass: HomeAssistant, call: ServiceCall) -> dict:
     """Consume temporary browser uploads or read an existing HA file in place."""
     if "file_path" in call.data:
-        path = call.data["file_path"]
+        # Match HA's admin-service policy, including trusted internal automations.
+        # Browser uploads do not grant access to arbitrary host paths.
+        if call.context.user_id:
+            user = await hass.auth.async_get_user(call.context.user_id)
+            if user is None:
+                raise UnknownUser(context=call.context)
+            if not user.is_admin:
+                raise Unauthorized(context=call.context)
+        path = await hass.async_add_executor_job(
+            _validate_jupiter2_upload_path, hass, call.data["file_path"]
+        )
         return await _send_jupiter2_upload(hass, call, path, Path(path).name)
 
     # Opening an HA upload looks up its path in memory. Closing its context
@@ -619,10 +655,11 @@ async def _send_jupiter2_upload(  # noqa: PLR0911
 
     async with client.upload_lock:
         try:
+            api_key = await client.ensure_authenticated()
             size = await jupiter2_upload_file(
                 session,
                 base_url,
-                client.api_key or "",
+                api_key,
                 source,
                 filename,
                 expected_size=call.data.get("file_size"),

@@ -1166,7 +1166,9 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
         # subnets). UDP is optional for same-subnet setups (lower latency).
         # Other printers use UDP to match Lychee's behaviour.
         entry = coordinator.config_entry
-        transport = entry.data.get(CONF_RTSP_TRANSPORT, "udp")
+        transport = entry.options.get(
+            CONF_RTSP_TRANSPORT, entry.data.get(CONF_RTSP_TRANSPORT, "udp")
+        )
         self._extra_ffmpeg_arguments = (
             f"-rtsp_transport {transport} -fflags nobuffer -err_detect ignore_err"
         )

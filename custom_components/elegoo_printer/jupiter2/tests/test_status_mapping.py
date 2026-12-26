@@ -6,11 +6,14 @@ from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import UnitOfTime
+from homeassistant.const import UnitOfInformation, UnitOfTime
+from homeassistant.util.unit_conversion import InformationConverter
 
 from custom_components.elegoo_printer.binary_sensor import ElegooPrinterBinarySensor
 from custom_components.elegoo_printer.definitions import (
+    PRINTER_ATTRIBUTES_COMMON,
     PRINTER_BINARY_STATUS_JUPITER_LIGHT,
+    PRINTER_STATUS_RESIN,
     _format_print_duration,
 )
 from custom_components.elegoo_printer.jupiter2.models import (
@@ -44,7 +47,10 @@ from custom_components.elegoo_printer.sdcp.models.enums import (
     ProtocolVersion,
     TransportType,
 )
-from custom_components.elegoo_printer.sensor import async_setup_entry
+from custom_components.elegoo_printer.sensor import (
+    ElegooPrinterSensor,
+    async_setup_entry,
+)
 
 
 def _make_status_info(current_status: int, *, fep_count: int | None = None) -> dict:
@@ -103,6 +109,24 @@ class TestMachineStatusMapping:
 
     def test_unknown_status_defaults_to_idle(self):
         assert self._map_machine(99) == ElegooMachineStatus.IDLE
+
+
+@pytest.mark.parametrize("code", [JUPITER5_PRINT_UNKNOWN2, JUPITER5_PRINT_WARNING])
+def test_warning_state_is_accepted_by_resin_sensor(code):
+    """HA's enum validation must accept the mapped warning states."""
+    coordinator = MagicMock()
+    coordinator.data.status = JupiterStatusMapper.map_status(
+        _make_status_info(JUPITER5_CURRENT_IDLE),
+        _make_status_resp({"PrintInfo": {"Status": code}}),
+        PrinterType.RESIN,
+    )
+    description = next(
+        item for item in PRINTER_STATUS_RESIN if item.key == "print_status"
+    )
+    sensor = ElegooPrinterSensor(coordinator, description)
+    sensor.platform = MagicMock(default_language_platform_translations={})
+    assert sensor.device_class == SensorDeviceClass.ENUM
+    assert sensor.state == "unrecognized"
 
 
 class TestPrintStatusMapping:
@@ -189,6 +213,90 @@ class TestPrintStatusMapping:
             self._map_print_status(JUPITER5_PRINT_EXPOSURE)
             == ElegooPrintStatus.PRINTING
         )
+
+
+@pytest.mark.parametrize(
+    ("current_layer", "total_layers", "expected"),
+    [
+        (25, 100, 25.0),
+        (None, 100, None),
+        (25, None, None),
+        (25, 0, None),
+        (-5, 100, 0.0),
+        (150, 100, 100.0),
+    ],
+)
+def test_lowering_preserves_valid_progress(current_layer, total_layers, expected):
+    """Lowering retains its display label and uses bounded layer progress."""
+    result = JupiterStatusMapper.map_status(
+        {},
+        _make_status_resp(
+            {
+                "PrintInfo": {
+                    "Status": JUPITER5_PRINT_LOWER,
+                    "CurrentLayer": current_layer,
+                    "TotalLayer": total_layers,
+                }
+            }
+        ),
+        PrinterType.RESIN,
+    )
+    assert result.print_info.status == ElegooPrintStatus.LOADING
+    assert result.print_info.percent_complete == expected
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        JUPITER5_PRINT_IDLE,
+        JUPITER5_PRINT_PREPARE,
+        JUPITER5_PRINT_FEEDING,
+        JUPITER5_PRINT_COMPLETED,
+    ],
+)
+def test_inactive_states_do_not_expose_stale_progress(code):
+    """Old layer counts must not turn other loading or idle states into progress."""
+    result = JupiterStatusMapper.map_status(
+        {},
+        _make_status_resp(
+            {
+                "PrintInfo": {
+                    "Status": code,
+                    "CurrentLayer": 25,
+                    "TotalLayer": 100,
+                }
+            }
+        ),
+        PrinterType.RESIN,
+    )
+    assert result.print_info.percent_complete is None
+
+
+def test_progress_continues_through_lowering_and_clears_when_idle():
+    """One layer cycle keeps progress visible until the printer becomes idle."""
+    results = [
+        JupiterStatusMapper.map_status(
+            {},
+            _make_status_resp(
+                {
+                    "PrintInfo": {
+                        "Status": code,
+                        "CurrentLayer": 25,
+                        "TotalLayer": 100,
+                    }
+                }
+            ),
+            PrinterType.RESIN,
+        ).print_info.percent_complete
+        for code in [
+            JUPITER5_PRINT_EXPOSURE,
+            JUPITER5_PRINT_LIFT,
+            JUPITER5_PRINT_LOWER,
+            JUPITER5_PRINT_EXPOSURE,
+            JUPITER5_PRINT_IDLE,
+        ]
+    ]
+    assert results == [25.0, 25.0, 25.0, 25.0, None]
 
 
 class TestPrintInfoFields:
@@ -473,12 +581,29 @@ class TestAttributesMapping:
         result = JupiterStatusMapper.map_attributes(info, None)
         assert result.release_film_max == 0
 
-    def test_free_space_to_remaining_memory(self):
-        """free_space param → attributes.remaining_memory."""
+    @pytest.mark.parametrize(
+        ("free_bytes", "expected_bits", "expected_gb"),
+        [(0, 0, 0), (1, 8, 1e-9), (5210000000, 41680000000, 5.21)],
+    )
+    def test_free_space_to_remaining_memory(
+        self, free_bytes, expected_bits, expected_gb
+    ):
+        """Byte counts retain their size through the shared bit-based sensor."""
         info = _make_status_info(0)
-        status = _make_status_resp({"CurrentStatus": JUPITER5_CURRENT_IDLE})
-        result = JupiterStatusMapper.map_attributes(info, None, free_space=5210000000)
-        assert result.remaining_memory == 5210000000
+        result = JupiterStatusMapper.map_attributes(info, None, free_space=free_bytes)
+        assert result.remaining_memory == expected_bits
+        coordinator = MagicMock()
+        coordinator.data.attributes = result
+        description = next(
+            item for item in PRINTER_ATTRIBUTES_COMMON if item.key == "remaining_memory"
+        )
+        sensor = ElegooPrinterSensor(coordinator, description)
+        assert sensor.native_unit_of_measurement == UnitOfInformation.BITS
+        assert InformationConverter.convert(
+            sensor.native_value,
+            sensor.native_unit_of_measurement,
+            UnitOfInformation.GIGABYTES,
+        ) == pytest.approx(expected_gb)
 
     def test_free_space_none(self):
         """free_space=None → remaining_memory defaults to 0."""
