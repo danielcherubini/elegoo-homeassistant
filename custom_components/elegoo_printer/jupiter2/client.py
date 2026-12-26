@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -208,20 +209,22 @@ class Jupiter2Client:
 
     async def disconnect(self) -> None:
         """End the session (logout is best-effort) and close the client."""
-        if self._http is None:
+        try:
+            if self._http is not None and self.api_key and self._is_connected:
+                with suppress(
+                    ElegooPrinterConnectionError, ElegooPrinterNotConnectedError
+                ):
+                    await self._request(
+                        "POST", JUPITER_ROUTE_LOGOUT, auth=True, log_errors=False
+                    )
+        finally:
+            self.api_key = None
+            self.client_ip = None
+            self._info = {}
+            self._status = {}
             self._is_connected = False
-            return
-        if self.api_key and self._is_connected:
-            await self._request(
-                "POST", JUPITER_ROUTE_LOGOUT, auth=True, log_errors=False
-            )
-        self.api_key = None
-        self.client_ip = None
-        self._info = {}
-        self._status = {}
-        self._is_connected = False
-        self._consecutive_failures = 0
-        await self._close_http()
+            self._consecutive_failures = 0
+            await self._close_http()
 
     async def _close_http(self) -> None:
         """Close the underlying http client, tolerating teardown errors."""

@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 from PIL import Image as PillowImage
 
+from custom_components.elegoo_printer import async_unload_entry
 from custom_components.elegoo_printer.api import ElegooPrinterApiClient
 from custom_components.elegoo_printer.jupiter2.client import Jupiter2Client
 from custom_components.elegoo_printer.jupiter2.models import JupiterStatusMapper
@@ -22,6 +25,7 @@ from custom_components.elegoo_printer.sdcp.models.enums import (
     TransportType,
 )
 from custom_components.elegoo_printer.sdcp.models.printer import Printer
+from custom_components.elegoo_printer.websocket.server.proxy import ElegooPrinterServer
 
 
 def _make_printer() -> Printer:
@@ -66,6 +70,111 @@ def _make_fake_http_client(
     client.request = AsyncMock(side_effect=_request_side_effect)
     client.aclose = AsyncMock()
     return client
+
+
+@pytest.fixture
+async def connected_client():
+    """Create a connected Jupiter session with state that teardown must clear."""
+    http = _make_fake_http_client()
+    client = Jupiter2Client(
+        "192.0.2.1", client_factory=lambda **kwargs: http, printer=_make_printer()
+    )
+    await client.connect_printer(client.printer)
+    client.client_ip = "192.0.2.2"
+    client._info = {"name": "Test"}
+    client._status = {"CurrentStatus": 0}
+    client._consecutive_failures = 2
+    http.request.reset_mock()
+    return client, http
+
+
+def _assert_session_cleared(client):
+    """Session state cannot survive disconnect or cancellation."""
+    assert not client.is_connected
+    assert not client._is_connected
+    assert client._http is None
+    assert client.api_key is None
+    assert client.client_ip is None
+    assert client._info == {}
+    assert client._status == {}
+    assert client._consecutive_failures == 0
+
+
+@pytest.mark.parametrize("failure", ["offline", "timeout", "http_error", "bad_json"])
+async def test_failed_logout_does_not_block_unload(
+    connected_client, hass, monkeypatch, failure
+):
+    """Real unload completes when logout cannot reach or parse the printer."""
+    client, http = connected_client
+    if failure == "offline":
+        http.request.side_effect = httpx.ConnectError("Printer switched off")
+    elif failure == "timeout":
+        http.request.side_effect = httpx.ReadTimeout("Logout reply lost")
+    else:
+        response = MagicMock(status_code=500 if failure == "http_error" else 200)
+        response.json.side_effect = ValueError("Invalid JSON")
+        http.request.side_effect = None
+        http.request.return_value = response
+    api = object.__new__(ElegooPrinterApiClient)
+    api.client = client
+    api.printer = client.printer
+    api.server = None
+    api.mqtt_broker = None
+    api.elegoo_stop_mqtt_broker = AsyncMock(wraps=api.elegoo_stop_mqtt_broker)
+    entry = SimpleNamespace(runtime_data=SimpleNamespace(api=api))
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    monkeypatch.setattr(
+        ElegooPrinterServer, "is_printer_registered", MagicMock(return_value=False)
+    )
+
+    assert await async_unload_entry(hass, entry)
+
+    _assert_session_cleared(client)
+    http.request.assert_awaited_once()
+    assert http.request.await_args.args == ("POST", "/logout")
+    http.aclose.assert_awaited_once()
+    api.elegoo_stop_mqtt_broker.assert_awaited_once()
+    await client.disconnect()
+    http.request.assert_awaited_once()
+    http.aclose.assert_awaited_once()
+
+
+async def test_cancelled_logout_still_closes_client(connected_client):
+    """Cancellation propagates after local session cleanup completes."""
+    client, http = connected_client
+    started = asyncio.Event()
+
+    async def blocked_logout(*args, **kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    http.request.side_effect = blocked_logout
+    disconnect = asyncio.create_task(client.disconnect())
+    await started.wait()
+    disconnect.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await disconnect
+    _assert_session_cleared(client)
+    http.aclose.assert_awaited_once()
+
+
+async def test_disconnect_clears_state_without_http_client(connected_client):
+    """An already-closed HTTP client must not leave session data behind."""
+    client, http = connected_client
+    client._http = None
+    await client.disconnect()
+    _assert_session_cleared(client)
+    http.request.assert_not_awaited()
+    http.aclose.assert_not_awaited()
+
+
+async def test_disconnect_tolerates_http_close_failure(connected_client):
+    """A transport close error leaves the client fully disconnected."""
+    client, http = connected_client
+    http.aclose.side_effect = httpx.CloseError("Socket already gone")
+    await client.disconnect()
+    _assert_session_cleared(client)
+    http.aclose.assert_awaited_once()
 
 
 async def test_history_thumbnail_decodes_through_shared_api():

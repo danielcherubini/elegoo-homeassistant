@@ -91,6 +91,10 @@ and does not repeatedly attempt login. Authenticated operations, including
 uploads, retry login on demand and report refusal without interrupting status.
 Three consecutive status failures still mark the printer disconnected.
 Disconnecting without a key closes the HTTP client without sending logout.
+Logout is best-effort during unload or reload. An unreachable printer, a timeout,
+an HTTP error or an invalid logout response cannot prevent session cleanup.
+Disconnect always clears authentication and cached status and closes the HTTP
+client in `finally`; cancellation still propagates after that cleanup.
 
 ### 2.4 Status fields and mappings
 
@@ -611,13 +615,13 @@ make lint
 make test
 ```
 
-Formatting and lint passed. The full suite reported **1,392 passed, 12 warnings**
-and no failures. The **184 Jupiter 2 tests** below are included in that total.
+Formatting and lint passed. The full suite reported **1,399 passed, 12 warnings**
+and no failures. The **191 Jupiter 2 tests** below are included in that total.
 
 | Module in `jupiter2/tests/` | Tests | Scope |
 | --- | ---: | --- |
 | `test_status_mapping.py` | 70 | Status codes, resin warning-state validation, lowering progress, stale-progress guards, layers, temperatures, film counters, light labels, duration text, free-storage unit conversion, attributes and unchanged behavior for other printers |
-| `test_client.py` | 27 | Login, binding refusal, coordinator polling, authentication recovery, disconnect, request bodies, session loss, JPEG decoding, current-task matching, repeated filenames, refresh and fallback |
+| `test_client.py` | 34 | Login, binding refusal, coordinator polling, authentication recovery, failed-logout unload, disconnect cancellation and cleanup, request bodies, session loss, JPEG decoding, current-task matching, repeated filenames, refresh and fallback |
 | `test_cover_image.py` | 8 | Idle history preview, missing thumbnails, new-job cache clearing, history arrival, active jobs without filenames, other transports and refresh cleanup |
 | `test_discovery.py` | 7 | Directed discovery, missing camera, unreachable host, invalid responses and list conversion |
 | `test_upload.py` | 12 | Single and multiple chunks, headers, empty or missing files, failed completion, HTTP errors, abort after a lost start reply and original-error preservation when abort fails |
