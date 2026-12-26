@@ -91,19 +91,31 @@ class Jupiter2CardRegistration:
 
         The printer works without the cards, so a failure here is only logged.
         """
+        LOGGER.info("Jupiter 2 card: starting async_register")
         try:
             await self.async_register_static_path()
-            if self.lovelace_resource_mode == "storage":
+            LOGGER.info("Jupiter 2 card: static path registered")
+            try:
+                mode = self.lovelace_resource_mode
+            except (KeyError, AttributeError, TypeError) as exc:
+                LOGGER.warning(
+                    "Jupiter 2 card: cannot read Lovelace resource mode: %r", exc
+                )
+                return
+            if mode == "storage":
+                LOGGER.info(
+                    "Jupiter 2 card: Lovelace in storage mode, registering cards"
+                )
                 await self.async_load_lovelace_resources()
                 await self.async_register_cards()
+                LOGGER.info("Jupiter 2 card: registration complete")
             else:
-                LOGGER.debug(
-                    "Not registering Jupiter 2 card because Lovelace resources "
-                    "are in %s mode",
-                    self.lovelace_resource_mode,
+                LOGGER.info(
+                    "Jupiter 2 card: Lovelace in %s mode, skipping registration",
+                    mode,
                 )
         except Exception:
-            LOGGER.exception("Failed to register the Jupiter 2 upload card")
+            LOGGER.exception("Jupiter 2 card: failed to register")
 
     async def async_register_static_path(self) -> None:
         """Register the static path for the card JS if not already registered."""
@@ -111,17 +123,28 @@ class Jupiter2CardRegistration:
         if not static_dir.exists():
             LOGGER.error("Jupiter 2 static directory does not exist: %s", static_dir)
             return
+        LOGGER.info(
+            "Jupiter 2 card: registering static path %s → %s", _URL_BASE, static_dir
+        )
         try:
-            await self.hass.http.async_register_static_paths(
-                [StaticPathConfig(_URL_BASE, str(static_dir), cache_headers=False)]
-            )
-            LOGGER.info(
-                "Registered Jupiter 2 static path: %s → %s", _URL_BASE, static_dir
-            )
+            if hasattr(self.hass.http, "async_register_static_paths"):
+                await self.hass.http.async_register_static_paths(
+                    [StaticPathConfig(_URL_BASE, str(static_dir), cache_headers=False)]
+                )
+                LOGGER.info("Jupiter 2 card: async_register_static_paths succeeded")
+            else:
+                LOGGER.warning(
+                    "Jupiter 2 card: async_register_static_paths not available, "
+                    "falling back to register_static_path"
+                )
+                self.hass.http.register_static_path(
+                    _URL_BASE + "/*", static_dir, cache_headers=False
+                )
+                LOGGER.info("Jupiter 2 card: register_static_path (sync) succeeded")
         except RuntimeError:
-            LOGGER.debug("Jupiter 2 static path already registered")
+            LOGGER.info("Jupiter 2 card: static path already registered (RuntimeError)")
         except Exception:
-            LOGGER.exception("Failed to register Jupiter 2 static path")
+            LOGGER.exception("Jupiter 2 card: failed to register static path")
 
     async def async_load_lovelace_resources(self) -> None:
         """Load the resources now instead of waiting for a browser to do it."""
