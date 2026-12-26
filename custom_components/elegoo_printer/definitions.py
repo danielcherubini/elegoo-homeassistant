@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     from .sdcp.models.ams import AMSTray
     from .sdcp.models.printer import FileFilamentData, PrinterData
+    from .sensor import ElegooPrinterSensor
     from .websocket.client import ElegooPrinterClient
 
 from .const import LOGGER
@@ -59,6 +60,20 @@ _MIN_VALID_JOB_TIME = datetime(2000, 1, 1, tzinfo=UTC)
 def _valid_job_time(value: datetime | None) -> datetime | None:
     """Return a job timestamp, or None when the printer clock was unset."""
     return value if value and value >= _MIN_VALID_JOB_TIME else None
+
+
+def _format_print_duration(milliseconds: int | None) -> str | None:
+    """Show whole hours, minutes and seconds, omitting empty units."""
+    if milliseconds is None or milliseconds < 0:
+        return None
+    hours, remainder = divmod(milliseconds // 1000, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    parts = [
+        f"{value} {unit}{'s' if value != 1 else ''}"
+        for value, unit in ((hours, "hr"), (minutes, "min"), (seconds, "sec"))
+        if value
+    ]
+    return " ".join(parts) or "0 secs"
 
 
 def _get_begin_time(printer_data: PrinterData) -> datetime | None:
@@ -675,6 +690,20 @@ PRINTER_BINARY_STATUS_RESIN_VAT_HEATER: tuple[
     ),
 )
 
+# Binary sensor for the Jupiter 2 chamber light (read-only; no local control)
+PRINTER_BINARY_STATUS_JUPITER_LIGHT: tuple[
+    ElegooPrinterBinarySensorEntityDescription, ...
+] = (
+    ElegooPrinterBinarySensorEntityDescription(
+        key="chamber_light",
+        name="Chamber Light",
+        icon="mdi:lamp",
+        value_fn=lambda printer_data: (
+            printer_data and printer_data.status and printer_data.status.light == 1
+        ),
+    ),
+)
+
 PRINTER_ATTRIBUTES_RESIN: tuple[ElegooPrinterSensorEntityDescription, ...] = (
     ElegooPrinterSensorEntityDescription(
         key="release_film_max",
@@ -884,6 +913,43 @@ PRINTER_STATUS_COMMON: tuple[ElegooPrinterSensorEntityDescription, ...] = tuple(
     _build_status_timing_sensor_descriptions()
     + _build_status_layer_progress_sensor_descriptions()
     + _build_status_diagnostic_sensor_descriptions()
+)
+
+
+def _jupiter_duration_sensor(
+    description: ElegooPrinterSensorEntityDescription,
+) -> ElegooPrinterSensorEntityDescription:
+    """Keep the original entity ID and expose numeric totals alongside the text."""
+
+    def read_ticks(data: PrinterData | None) -> int | None:
+        ticks = description.value_fn(data) if data is not None else None
+        return ticks if isinstance(ticks, int) and ticks >= 0 else None
+
+    def attributes(entity: ElegooPrinterSensor) -> dict[str, int | float]:
+        ticks = read_ticks(entity.coordinator.data)
+        if ticks is None:
+            return {}
+        return {
+            "milliseconds": ticks,
+            "seconds": ticks // 1000,
+            "minutes": ticks / 60_000,
+        }
+
+    # Text states must have no numeric device class, state class or unit.
+    return ElegooPrinterSensorEntityDescription(
+        key=description.key,
+        name=description.name,
+        icon=description.icon,
+        value_fn=lambda data: _format_print_duration(read_ticks(data)),
+        extra_attributes=attributes,
+    )
+
+
+PRINTER_STATUS_JUPITER = tuple(
+    _jupiter_duration_sensor(description)
+    if description.device_class == SensorDeviceClass.DURATION
+    else description
+    for description in PRINTER_STATUS_COMMON
 )
 
 PRINTER_STATUS_RESIN: tuple[ElegooPrinterSensorEntityDescription, ...] = (
@@ -1742,6 +1808,41 @@ PRINTER_FDM_BUTTONS_V3_ONLY: tuple[ElegooPrinterButtonEntityDescription, ...] = 
         icon="mdi:axis-z-arrow",
         available_fn=lambda client: (
             client.printer_data.status.current_status == ElegooMachineStatus.IDLE
+        ),
+    ),
+)
+
+# Jupiter 2 (Elegoo5 HTTP) — resin printer. The client exposes the same
+# print_pause / print_resume / print_stop methods as the SDCP/CC2 clients,
+# so the shared action functions work as-is. Upload is a service, not a
+# button (it needs a local file path the user must supply).
+PRINTER_JUPITER2_BUTTONS: tuple[ElegooPrinterButtonEntityDescription, ...] = (
+    ElegooPrinterButtonEntityDescription(
+        key="pause_print",
+        name="Pause Print",
+        action_fn=_pause_print_action,
+        icon="mdi:pause",
+        available_fn=lambda client: (
+            client.printer_data.status.current_status == ElegooMachineStatus.PRINTING
+        ),
+    ),
+    ElegooPrinterButtonEntityDescription(
+        key="resume_print",
+        name="Resume Print",
+        action_fn=_resume_print_action,
+        icon="mdi:play",
+        available_fn=lambda client: (
+            client.printer_data.status.print_info.status == ElegooPrintStatus.PAUSED
+        ),
+    ),
+    ElegooPrinterButtonEntityDescription(
+        key="stop_print",
+        name="Stop Print",
+        action_fn=_stop_print_action,
+        icon="mdi:stop",
+        available_fn=lambda client: (
+            client.printer_data.status.current_status == ElegooMachineStatus.PRINTING
+            or client.printer_data.status.print_info.status == ElegooPrintStatus.PAUSED
         ),
     ),
 )

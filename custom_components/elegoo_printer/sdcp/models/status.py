@@ -239,6 +239,9 @@ class PrinterStatus:
         platform_type (int | None): The platform type as reported by the printer,
             or None when the printer does not report it. Passed through from the
             wire unvalidated.
+        light (int): The chamber light status (0 = off, 1 = on). Read-only;
+            the Jupiter 2 exposes this in its /status payload but has no
+            local control endpoint.
         temp_of_uvled (float): The temperature of the UV LED.
         temp_of_box (float): The temperature of the box.
         temp_target_box (float): The target temperature of the box.
@@ -288,6 +291,7 @@ class PrinterStatus:
         self.release_film: int = status.get("ReleaseFilm", 0)
         self.time_lapse_status: int = status.get("TimeLapseStatus", 0)
         self.platform_type: int | None = status.get("PlatFormType")
+        self.light: int = int(status.get("Light", 0))
 
         # Temperatures
         self.temp_of_uvled: float = round(status.get("TempOfUVLED", 0), 2)

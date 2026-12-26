@@ -11,7 +11,9 @@ import asyncio
 import hashlib
 import math
 import os
+import re
 import tempfile
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -26,6 +28,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_IP_ADDRESS, Platform, UnitOfTime
 from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -68,12 +71,16 @@ from .const import (
 from .coordinator import ElegooDataUpdateCoordinator
 from .data import ElegooPrinterData
 from .gcode.store import PrintJobStore
+from .jupiter2.client import Jupiter2Client
+from .jupiter2.const import JUPITER_HTTP_PORT
+from .jupiter2.upload import upload_file as jupiter2_upload_file
+from .jupiter2.ws_bridge import setup_ws_bridge, teardown_ws_bridge
 from .sdcp.exceptions import (
     PRINT_TRANSPORT_ERRORS,
     ElegooPrinterConnectionError,
     ElegooPrinterNotConnectedError,
 )
-from .sdcp.models.enums import ElegooMachineStatus
+from .sdcp.models.enums import ElegooMachineStatus, TransportType
 from .websocket.server import ElegooPrinterServer
 
 if TYPE_CHECKING:
@@ -245,7 +252,7 @@ SERVICE_START_PRINT_SCHEMA = vol.Schema(
 )
 
 
-async def _async_start_print(hass: HomeAssistant, call: ServiceCall) -> dict:
+async def _async_start_print(hass: HomeAssistant, call: ServiceCall) -> dict:  # noqa: PLR0911
     """
     Start a file that is already in a Centauri Carbon 2's local storage.
 
@@ -272,10 +279,27 @@ async def _async_start_print(hass: HomeAssistant, call: ServiceCall) -> dict:
         }
 
     client = entry.runtime_data.api.client
+
+    # Jupiter 2: simple start, no tray/bed_leveling
+    if isinstance(client, Jupiter2Client):
+        filename = call.data["filename"]
+        try:
+            await client.print_start(filename)
+        except (ElegooPrinterNotConnectedError, ElegooPrinterConnectionError) as err:
+            LOGGER.warning("start_print failed for entry %s: %r", entry_id, err)
+            return {
+                "success": False,
+                "error": f"Printer not reachable ({err.__class__.__name__})",
+            }
+        return {"success": True, "message": f"Print started: {filename}"}
+
     if not isinstance(client, ElegooCC2Client):
         return {
             "success": False,
-            "error": "start_print is only available for Centauri Carbon 2 printers",
+            "error": (
+                "start_print is only available for Centauri Carbon 2"
+                " and Jupiter 2 printers"
+            ),
         }
 
     filename = call.data["filename"]
@@ -503,6 +527,135 @@ async def _async_upload_gcode(hass: HomeAssistant, call: ServiceCall) -> dict:
         # here so the file handle is released before the copy is removed
         await chunks.aclose()
         await hass.async_add_executor_job(_remove_quietly, staged)
+
+
+SERVICE_JUPITER2_UPLOAD = "jupiter2_upload"
+
+SERVICE_JUPITER2_UPLOAD_SCHEMA = vol.All(
+    {
+        vol.Required("entry_id"): str,
+        vol.Exclusive("file", "source"): vol.All(
+            cv.ensure_list,
+            [vol.All(str, vol.Length(min=1))],
+            vol.Length(min=1),
+            vol.Unique(),
+        ),
+        vol.Exclusive("file_path", "source"): vol.All(str, vol.Length(min=1)),
+        vol.Optional("file_size"): vol.All(int, vol.Range(min=1)),
+        vol.Optional("filename"): vol.All(str, vol.Length(min=1)),
+        vol.Optional("start", default=False): bool,
+    },
+    cv.has_at_least_one_key("file", "file_path"),
+)
+
+
+async def _async_jupiter2_upload(hass: HomeAssistant, call: ServiceCall) -> dict:
+    """Consume temporary browser uploads or read an existing HA file in place."""
+    if "file_path" in call.data:
+        path = call.data["file_path"]
+        return await _send_jupiter2_upload(hass, call, path, Path(path).name)
+
+    # Opening an HA upload looks up its path in memory. Closing its context
+    # removes the temporary directory, so run that part in the executor.
+    uploads = ExitStack()
+    paths: list[Path] = []
+    file_ids = call.data["file"]
+    try:
+        for file_id in file_ids:
+            try:
+                paths.append(
+                    uploads.enter_context(process_uploaded_file(hass, file_id))
+                )
+            except ValueError:
+                # Claim the remaining parts too so they are all cleaned up.
+                continue
+        if len(paths) != len(file_ids):
+            return {
+                "success": False,
+                "error": "Upload incomplete. Select the file again.",
+            }
+        return await _send_jupiter2_upload(hass, call, paths, unquote(paths[0].name))
+    finally:
+        await hass.async_add_executor_job(uploads.close)
+
+
+async def _send_jupiter2_upload(  # noqa: PLR0911
+    hass: HomeAssistant, call: ServiceCall, source: str | list[Path], name: str
+) -> dict:
+    """Send one print file to the selected Jupiter 2, optionally starting it."""
+    entry_id = call.data["entry_id"]
+    entry = hass.config_entries.async_get_entry(entry_id)
+    if entry is None or entry.domain != DOMAIN:
+        return {
+            "success": False,
+            "error": f"Config entry {entry_id} not found for {DOMAIN}",
+        }
+    if entry.state is not ConfigEntryState.LOADED:
+        return {
+            "success": False,
+            "error": f"Config entry {entry_id} is not loaded (state: {entry.state})",
+        }
+
+    client = entry.runtime_data.api.client
+    if not isinstance(client, Jupiter2Client):
+        return {
+            "success": False,
+            "error": "This service is only available for Jupiter 2 printers",
+        }
+
+    filename = call.data.get("filename") or name
+    if (
+        not filename.strip()
+        or filename in {".", ".."}
+        or re.search(r"[/\\\x00-\x1f\x7f]", filename)
+    ):
+        return {
+            "success": False,
+            "error": "Enter a filename without a path or control characters.",
+        }
+
+    base_url = f"http://{client.printer_ip or ''}:{JUPITER_HTTP_PORT}"
+    session = async_get_clientsession(hass)
+
+    async with client.upload_lock:
+        try:
+            size = await jupiter2_upload_file(
+                session,
+                base_url,
+                client.api_key or "",
+                source,
+                filename,
+                expected_size=call.data.get("file_size"),
+            )
+        except (
+            ElegooPrinterConnectionError,
+            ElegooPrinterNotConnectedError,
+            OSError,
+        ) as err:
+            LOGGER.warning("jupiter2_upload failed for entry %s: %s", entry_id, err)
+            return {"success": False, "error": str(err) or err.__class__.__name__}
+
+        if not call.data.get("start", False):
+            return {
+                "success": True,
+                "message": f"Uploaded {filename} ({size} bytes)",
+                "filename": filename,
+            }
+
+        try:
+            await client.print_start(filename)
+        except PRINT_TRANSPORT_ERRORS as err:
+            return {
+                "success": False,
+                "error": f"Uploaded {filename}, but starting failed ({err})",
+                "filename": filename,
+            }
+
+    return {
+        "success": True,
+        "message": f"Print started: {filename}",
+        "filename": filename,
+    }
 
 
 SERVICE_CLEANUP_FILES = "cleanup_files"
@@ -1566,6 +1719,13 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:  # noqa: ARG00
         schema=SERVICE_CLEANUP_FILES_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_JUPITER2_UPLOAD,
+        partial(_async_jupiter2_upload, hass),
+        schema=SERVICE_JUPITER2_UPLOAD_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     return True
 
 
@@ -1611,6 +1771,10 @@ async def async_setup_entry(
         integration=async_get_loaded_integration(hass, entry.domain),
         coordinator=coordinator,
     )
+
+    # Serve the Jupiter 2 upload card (if applicable)
+    if isinstance(client.client, Jupiter2Client):
+        await setup_ws_bridge(hass, entry)
 
     # https://developers.home-assistant.io/docs/integration_fetching_data#coordinated-single-api-poll-for-data-for-all-entities
     # The entry tolerates a powered-off printer and the api deliberately came up
@@ -1748,6 +1912,27 @@ async def async_remove_entry(
     from .camera import forget_pending_video_release  # noqa: PLC0415
 
     forget_pending_video_release(entry.entry_id)
+
+    # The card is shared and must survive an ordinary unload/reload. Remove it
+    # only when a Jupiter 2 entry is actually deleted and no other enabled
+    # Jupiter 2 entry still needs it.
+    config = {**(entry.data or {}), **(getattr(entry, "options", {}) or {})}
+    if config.get("transport_type") == TransportType.JUPITER_HTTP.value:
+        other_entries = hass.config_entries.async_entries(
+            DOMAIN, include_ignore=False, include_disabled=False
+        )
+        has_other_jupiter2 = any(
+            other.entry_id != entry.entry_id
+            and {
+                **(other.data or {}),
+                **(getattr(other, "options", {}) or {}),
+            }.get("transport_type")
+            == TransportType.JUPITER_HTTP.value
+            for other in other_entries
+        )
+        if not has_other_jupiter2:
+            await teardown_ws_bridge(hass, entry)
+
     await PrintJobStore.async_remove_entry(hass, entry.entry_id)
 
 

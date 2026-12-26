@@ -77,6 +77,20 @@
           "external_ip": "僅供內建代理伺服器使用：其他裝置用來連線到它的位址。留空則自動偵測此 Home Assistant 的位址。適用於 Kubernetes/Docker 或反向代理環境。連接埠 3030 與 3031 會自動附加。",
           "allow_printer_offline": "即使無法連線到印表機也完成設定。在印表機開機前，所有實體都會維持「無法使用」，而不是由整合回報設定失敗。注意：IP 位址錯誤或印表機無法連線時，看起來會與印表機關機相同。"
         }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached.",
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
+        }
       }
     }
   },
@@ -143,6 +157,17 @@
         "description": "無法經由代理伺服器讀取序號。\n\n請手動輸入：序號印在印表機底部的標籤上，也可在印表機的 設定 → 網路 中查看。",
         "data": {
           "serial": "序號"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     },

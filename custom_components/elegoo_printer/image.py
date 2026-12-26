@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
+from homeassistant.components import camera
 from homeassistant.components.image import Image, ImageEntity
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from custom_components.elegoo_printer.entity import ElegooPrinterEntity
-from custom_components.elegoo_printer.sdcp.models.enums import ProtocolVersion
+from custom_components.elegoo_printer.sdcp.models.enums import (
+    ProtocolVersion,
+    TransportType,
+)
 
-from .const import LOGGER
+from .const import CONF_CAMERA_ENABLED, DOMAIN, LOGGER
 from .definitions import PRINTER_IMAGES
+from .jupiter2.const import JUPITER_SNAPSHOT_ELEMENT
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -30,19 +40,15 @@ async def async_setup_entry(
     config_entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """
-    Asynchronously sets up Elegoo Printer image entities for a Home Assistant config entry.
-
-    Image entities (cover thumbnails) are only available for V3 (WebSocket/SDCP)
-    printers. V1 (MQTT) printers do not support task history or thumbnail fetching.
-    """  # noqa: E501
+    """Register Jupiter 2 still images or supported printers' cover thumbnails."""
     coordinator: ElegooDataUpdateCoordinator = config_entry.runtime_data.coordinator
-    protocol_version = (
-        coordinator.config_entry.runtime_data.api.printer.protocol_version
-    )
+    printer = coordinator.config_entry.runtime_data.api.printer
+    if printer.transport_type == TransportType.JUPITER_HTTP:
+        # No update_before_add: only a user request should start the camera.
+        async_add_entities([ChamberSnapshot(hass, coordinator)])
+        return
 
-    # Image platform only works with V3 (WebSocket/SDCP) and CC2 printers
-    # V1 (MQTT) printers don't have async_get_task or async_get_thumbnail_image
+    protocol_version = printer.protocol_version
     if protocol_version not in (ProtocolVersion.V3, ProtocolVersion.CC2):
         LOGGER.debug(
             "Skipping image entities for non-V3/CC2 printer (protocol: %s)",
@@ -56,6 +62,63 @@ async def async_setup_entry(
             [CoverImage(hass, coordinator, image)],
             update_before_add=True,
         )
+
+
+class ChamberSnapshot(ElegooPrinterEntity, ImageEntity):
+    """A single chamber still, refreshed explicitly from the image dialog."""
+
+    _attr_name = "Chamber Snapshot"
+    _attr_icon = "mdi:camera-iris"
+
+    def __init__(
+        self, hass: HomeAssistant, coordinator: ElegooDataUpdateCoordinator
+    ) -> None:
+        """Keep only the last requested frame in memory."""
+        super().__init__(coordinator)
+        ImageEntity.__init__(self, hass=hass)
+        self._attr_unique_id = coordinator.generate_unique_id("chamber_snapshot")
+        self._attr_extra_state_attributes = {
+            "custom_ui_more_info": JUPITER_SNAPSHOT_ELEMENT
+        }
+        self._camera_unique_id = coordinator.generate_unique_id("chamber_camera")
+        self._attr_entity_registry_enabled_default = coordinator.config_entry.data.get(
+            CONF_CAMERA_ENABLED, False
+        )
+        self._frame: bytes | None = None
+        self._capture_lock = asyncio.Lock()
+
+    @property
+    def entity_picture(self) -> str | None:
+        """Show the icon until the first frame is available."""
+        return super().entity_picture if self._frame else None
+
+    async def async_update(self) -> None:
+        """Handle homeassistant.update_entity without polling the camera."""
+        async with self._capture_lock:
+            # Resolve on demand. Camera setup may run later, and the entity
+            # ID can change if the user renames their camera.
+            camera_id = er.async_get(self.hass).async_get_entity_id(
+                "camera", DOMAIN, self._camera_unique_id
+            )
+            image = None
+            if camera_id and self.available:
+                with suppress(HomeAssistantError, TimeoutError):
+                    image = await camera.async_get_image(
+                        self.hass, camera_id, timeout=20
+                    )
+            if image and image.content:
+                self._frame = image.content
+                self._attr_content_type = image.content_type
+                self._attr_image_last_updated = dt_util.utcnow()
+            else:
+                # Never present an older frame as a successful refresh.
+                self._frame = None
+                self._attr_image_last_updated = None
+
+    async def async_image(self) -> bytes | None:
+        """Serve the same still on every read until explicitly refreshed."""
+        async with self._capture_lock:
+            return self._frame
 
 
 class CoverImage(ElegooPrinterEntity, ImageEntity):

@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import itertools
+import shlex
 import weakref
 from collections.abc import Iterable
 from http import HTTPStatus
@@ -25,6 +26,8 @@ from custom_components.elegoo_printer.const import (
     CC2_VIDEO_PATH,
     CC2_VIDEO_PORT,
     CONF_CAMERA_ENABLED,
+    CONF_RTSP_TRANSPORT,
+    DEFAULT_RTSP_TRANSPORT,
     LOGGER,
     VIDEO_ENDPOINT,
     VIDEO_PORT,
@@ -36,6 +39,7 @@ from custom_components.elegoo_printer.definitions import (
     ElegooPrinterSensorEntityDescription,
 )
 from custom_components.elegoo_printer.entity import ElegooPrinterEntity
+from custom_components.elegoo_printer.jupiter2.client import Jupiter2Client
 from custom_components.elegoo_printer.sdcp.models.enums import (
     ElegooVideoStatus,
     PrinterType,
@@ -1158,9 +1162,13 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
             CONF_CAMERA_ENABLED, False
         )
 
-        # For MJPEG stream
+        # RTSP transport: TCP is the default for Jupiter 2 (reliable across
+        # subnets). UDP is optional for same-subnet setups (lower latency).
+        # Other printers use UDP to match Lychee's behaviour.
+        entry = coordinator.config_entry
+        transport = entry.data.get(CONF_RTSP_TRANSPORT, "udp")
         self._extra_ffmpeg_arguments = (
-            "-rtsp_transport udp -fflags nobuffer -err_detect ignore_err"
+            f"-rtsp_transport {transport} -fflags nobuffer -err_detect ignore_err"
         )
         self._active_mjpeg_processes: set[ElegooCameraMjpeg] = set()
         self._init_video_lifecycle(self._printer_client)
@@ -1279,6 +1287,17 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
             stream_url = await self._get_stream_url()
             if not stream_url:
                 return None
+            if isinstance(self._printer_client, Jupiter2Client):
+                # FFmpeg requires RTSP input options before -i. ha-ffmpeg
+                # appends extra_cmd after the input, so include them here.
+                entry = self.coordinator.config_entry
+                transport = entry.options.get(
+                    CONF_RTSP_TRANSPORT,
+                    entry.data.get(CONF_RTSP_TRANSPORT, DEFAULT_RTSP_TRANSPORT),
+                )
+                stream_url = shlex.join(
+                    ["-rtsp_transport", transport, "-i", stream_url]
+                )
             return await async_get_image(
                 self.hass,
                 input_source=stream_url,

@@ -77,6 +77,20 @@
           "external_ip": "Používá se pouze vestavěným proxy serverem: adresa, kterou by ostatní zařízení měla použít pro přístup. Nechte prázdné pro automatickou detekci adresy Home Assistant. Pro Kubernetes/Docker nebo reverzní proxy nastavení. Porty 3030 a 3031 budou přidány automaticky.",
           "allow_printer_offline": "Dokončit nastavení, i když je tiskárna nedostupná. Všechny entity zůstanou \"Unavailable\" (nedostupné), dokud se tiskárna nezapne, místo aby integrace hlásila neúspěšné nastavení. Poznámka: špatná IP adresa nebo nedostupná tiskárna pak vypadá úplně stejně jako vypnutá tiskárna."
         }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached.",
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
+        }
       }
     }
   },
@@ -143,6 +157,17 @@
         "description": "Sériové číslo se nepodařilo načíst přes proxy.\n\nZadejte ho ručně — je uvedeno na štítku pod tiskárnou a na samotné tiskárně v Nastavení → Síť.",
         "data": {
           "serial": "Sériové číslo"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     },

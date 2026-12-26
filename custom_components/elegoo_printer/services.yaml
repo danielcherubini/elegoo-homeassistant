@@ -20,13 +20,13 @@ update_ip:
 start_print:
   name: Start Print
   description: >-
-    Start a G-code file that is already in the printer's local storage.
-    Centauri Carbon 2 only. The response reports whether the printer accepted
-    the job (error_code 1009 means it is busy).
+    Start a file that is already in the printer's local storage.
+    Centauri Carbon 2 and Jupiter 2. For CC2, the response reports whether the
+    printer accepted the job (error_code 1009 means it is busy).
   fields:
     entry_id:
       name: Config Entry
-      description: The Centauri Carbon 2 to print on.
+      description: The printer to print on.
       required: true
       selector:
         config_entry:
@@ -122,6 +122,48 @@ upload_gcode:
       selector:
         boolean:
 
+
+jupiter2_upload:
+  name: Upload File to Jupiter 2
+  description: >-
+    Choose a print file or enter a path on the Home Assistant host. The
+    printer replaces any existing file with the same name.
+  fields:
+    entry_id:
+      name: Config Entry
+      description: The Jupiter 2 to upload to.
+      required: true
+      selector:
+        config_entry:
+          integration: elegoo_printer
+    file:
+      name: Print file
+      description: Select a file from this device. Use the Jupiter 2 upload card for large files.
+      required: false
+      selector:
+        file:
+          accept: ".goo,.ctb"
+    file_path:
+      name: File path on Home Assistant
+      description: Absolute path on the Home Assistant host. Leave blank if you selected a file.
+      example: "/config/prints/model.goo"
+      required: false
+      selector:
+        text:
+    filename:
+      name: File name on printer
+      description: "Name to use on the printer (defaults to the file's basename)."
+      example: "model.ctb"
+      required: false
+      selector:
+        text:
+    start:
+      name: Start printing
+      description: Start the print as soon as the upload is complete.
+      required: false
+      default: false
+      selector:
+        boolean:
 
 cleanup_files:
   name: Clean up printer files

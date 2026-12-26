@@ -40,6 +40,7 @@ from typing import TypedDict
 # Printer models that support vat heating
 PRINTERS_WITH_VAT_HEATER = [
     "Saturn 4 Ultra 16K",
+    "Jupiter 2",
     # Add future models here as needed
 ]
 

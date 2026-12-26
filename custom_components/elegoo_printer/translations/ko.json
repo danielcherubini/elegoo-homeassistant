@@ -77,6 +77,20 @@
           "external_ip": "내장 프록시 서버에서만 사용: 다른 장치가 액세스할 때 사용해야 하는 주소. Home Assistant 주소 자동 감지를 위해 비워두세요. Kubernetes/Docker 또는 리버스 프록시 설정용. 포트 3030과 3031이 자동으로 추가됩니다.",
           "allow_printer_offline": "프린터에 연결할 수 없어도 설정을 완료합니다. 통합이 설정 실패를 보고하는 대신, 전원이 켜질 때까지 모든 엔티티가 \"Unavailable\"(사용 불가) 상태로 유지됩니다. 참고: 잘못된 IP 주소나 연결되지 않는 프린터는 꺼져 있는 프린터와 구분할 수 없게 됩니다."
         }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached.",
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
+        }
       }
     }
   },
@@ -143,6 +157,17 @@
         "description": "프록시를 통해 직렬 번호를 읽을 수 없었습니다.\n\n수동으로 입력해 주세요 — 프린터 아래 라벨과 프린터 자체의 설정 → 네트워크에 표시됩니다.",
         "data": {
           "serial": "직렬 번호"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     },

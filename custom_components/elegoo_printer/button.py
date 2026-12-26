@@ -12,12 +12,14 @@ from custom_components.elegoo_printer.definitions import (
     PRINTER_FDM_BUTTONS,
     PRINTER_FDM_BUTTONS_CC2_ONLY,
     PRINTER_FDM_BUTTONS_V3_ONLY,
+    PRINTER_JUPITER2_BUTTONS,
     ElegooPrinterButtonEntityDescription,
 )
 from custom_components.elegoo_printer.entity import ElegooPrinterEntity
 from custom_components.elegoo_printer.sdcp.models.enums import (
     PrinterType,
     ProtocolVersion,
+    TransportType,
 )
 
 from .const import LOGGER
@@ -40,11 +42,13 @@ async def async_setup_entry(
     coordinator: ElegooDataUpdateCoordinator = config_entry.runtime_data.coordinator
     printer = coordinator.config_entry.runtime_data.api.printer
 
-    LOGGER.debug(f"Adding {len(PRINTER_FDM_BUTTONS)} button entities")
-    for description in PRINTER_FDM_BUTTONS:
-        async_add_entities(
-            [ElegooSimpleButton(coordinator, description)], update_before_add=True
-        )
+    # Skip FDM buttons for Jupiter 2 (they have their own dedicated set)
+    if printer.transport_type != TransportType.JUPITER_HTTP:
+        LOGGER.debug(f"Adding {len(PRINTER_FDM_BUTTONS)} button entities")
+        for description in PRINTER_FDM_BUTTONS:
+            async_add_entities(
+                [ElegooSimpleButton(coordinator, description)], update_before_add=True
+            )
 
     # Add V3-only buttons for FDM printers
     if (
@@ -61,6 +65,12 @@ async def async_setup_entry(
 
     if printer.protocol_version == ProtocolVersion.CC2:
         for description in PRINTER_FDM_BUTTONS_CC2_ONLY:
+            async_add_entities(
+                [ElegooSimpleButton(coordinator, description)], update_before_add=True
+            )
+
+    if printer.transport_type == TransportType.JUPITER_HTTP:
+        for description in PRINTER_JUPITER2_BUTTONS:
             async_add_entities(
                 [ElegooSimpleButton(coordinator, description)], update_before_add=True
             )

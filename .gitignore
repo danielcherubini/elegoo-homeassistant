@@ -12,6 +12,7 @@ __pycache__
 coverage.xml
 .ruff_cache
 .envrc
+.opencode/*
 
 # Home Assistant configuration
 config/*
