@@ -178,7 +178,12 @@ format matches Lychee's driver exactly. Likely affects `/api/print/pause` and
 - `rtsp_url` is of the form `rtsp://<ip>:8554/camera` (**no api_key in the URL**).
 - The RTSP stream only produces frames **after** an HTTP session is active
   (login + a `livecamera` request); there is a ~5 s warm-up. The existing
-  `ElegooStreamCamera` (ffmpeg-based RTSP camera) path is reused as-is.
+  `ElegooStreamCamera` (ffmpeg-based RTSP camera) path is reused.
+- **RTSP transport**: TCP is the default for Jupiter 2 (verified zero packet loss
+  cross-subnet; UDP drops ~13 packets per 10-frame sample). A SelectSelector in the
+  Jupiter 2 options flow (`rtsp_transport`) lets the user switch to UDP for
+  same-subnet / lower-latency setups. Other printers default to UDP (matches
+  Lychee behaviour).
 - There is no SDCP-style "enable/disable video" command; the RTSP server is always
   running, so `set_printer_video_stream()` is a documented no-op for this transport.
 - **Verified live:** H.264 High profile, 1280×720@30fps. Frame captured to
@@ -237,7 +242,8 @@ strings (including `JUPITER_ROUTE_HISTORY`, `JUPITER_ROUTE_DELETE`), the
 `x-api-key` / `X-Client-IP` header names, `JUPITER_STATUS_TIMEOUT = 5.0`,
 `JUPITER_UPLOAD_CHUNK_SIZE = 5 MiB`, `JUPITER_UPLOAD_START_TIMEOUT = 30.0`,
 `JUPITER_MAX_CONSECUTIVE_FAILURES = 3`, `JUPITER2_MODEL = "Jupiter 2"`,
-`JUPITER_FILE_SERVER_PORT = 80`, `JUPITER_FILE_SERVER_PATH = "/video/"`.
+`JUPITER_FILE_SERVER_PORT = 80`, `JUPITER_FILE_SERVER_PATH = "/video/"`,
+`CONF_RTSP_TRANSPORT = "rtsp_transport"`, `DEFAULT_RTSP_TRANSPORT = "tcp"`.
 
 ### 3.2 `jupiter2/types.py` (68 lines)
 `total=False` `TypedDict`s documenting the wire payloads: `JupiterInfo`,
@@ -251,7 +257,8 @@ strings (including `JUPITER_ROUTE_HISTORY`, `JUPITER_ROUTE_DELETE`), the
   a Jupiter 2 (no dict, or no `success`).
 - `discover(ip, *, timeout) → Printer | None`: builds a `Printer` with
   `transport_type = JUPITER_HTTP`, `printer_type = RESIN`, `protocol_version = V1`,
-  `camera_enabled` from `info["camera"]`, and firmware from `info["firmware"]`.
+  `camera_enabled` from `info["camera"]`, firmware from `info["firmware"]`, and
+  `CONF_RTSP_TRANSPORT` (default `"tcp"`) via the options flow.
   `mqtt_broker_enabled` and `proxy_enabled` are both forced `False`.
 - `discover_as_printers(ip, *, timeout) → list[Printer]`: returns `[printer]` or `[]`,
   matching the shape of `CC2Discovery.discover_as_printers` so the config-flow
@@ -402,7 +409,8 @@ async-context-manager response objects (an `AsyncMock` breaks `async with`).
 - `async_step_discover_printers` and `async_step_manual_ip`: route a discovered
   `JUPITER_HTTP` printer to the new `async_step_jupiter2_options()`.
 - New config-flow step `async_step_jupiter2_options` (shape of the resin options step):
-  a single `CONF_CAMERA_ENABLED` boolean, defaulting from the `/info` `camera` field.
+  `CONF_CAMERA_ENABLED` boolean (defaulting from the `/info` `camera` field) and
+  `CONF_RTSP_TRANSPORT` SelectSelector (TCP/UDP, default TCP).
 - Options flow: `TransportType.JUPITER_HTTP → "jupiter2_options"` added to
   `_OPTIONS_STEP_IDS`; `async_step_init` routes Jupiter 2 entries to the new
   `async_step_jupiter2_options_flow`, backed by `_jupiter2_options_schema()`
@@ -472,7 +480,9 @@ Because the Jupiter 2 is registered as `RESIN` + `V1`, the existing entity gatin
 - **Binary sensors:** `PRINARY_ATTRIBUTES_BINARY_COMMON` +
   `PRINTER_BINARY_STATUS_JUPITER_LIGHT` (chamber light, read-only, gated on
   `transport_type == JUPITER_HTTP`).
-- **Camera:** `ElegooStreamCamera` (ffmpeg/RTSP) — reused unchanged; works because
+- **Camera:** `ElegooStreamCamera` (ffmpeg/RTSP) — reused with TCP transport
+  default for Jupiter 2 (configurable via `rtsp_transport` option in printer
+  settings); works because
   `get_printer_video()` returns the RTSP URL and `set_printer_video_stream()` is a
   no-op.
 - **Buttons / image:** follow the RESIN path.
@@ -545,18 +555,24 @@ Result at the time of this report:
    still works without auth. The binding persists after the app closes (no timeout
    observed).
 
-4. **No broadcast discovery** — the Jupiter 2 has no known UDP/mDNS discovery; the
+4. **Camera transport (TCP/UDP)** — TCP is the default for Jupiter 2 (verified zero
+   packet loss cross-subnet; UDP drops ~13 packets per 10-frame sample). UDP is
+   available as an option for same-subnet / lower-latency setups. The standard HA
+   camera entity (ffmpeg RTSP→MJPEG) is the only camera path; a custom WebCodecs
+   Lovelace card was prototyped but removed in favour of the simpler TCP approach.
+
+5. **No broadcast discovery** — the Jupiter 2 has no known UDP/mDNS discovery; the
    user must enter the printer's IP manually (as with the slicers).
 
-5. **WebSocket status push (port 8081) unused** — the integration polls `/status`;
+6. **WebSocket status push (port 8081) unused** — the integration polls `/status`;
    consuming the push channel (`ws://<ip>:8081/state/updates?api_key=...`) would
    reduce latency but is not required for correctness.
 
-6. **`/api/files` unsupported on this firmware** — file listing degrades to the port
+7. **`/api/files` unsupported on this firmware** — file listing degrades to the port
    80 BusyBox directory listing. The `jupiter2_upload` service works (files uploaded
    to `/video/` are visible on port 80).
 
-7. **Wi-Fi only; no USB or Ethernet.**
+8. **Wi-Fi only; no USB or Ethernet.**
 
 ---
 

@@ -36,9 +36,11 @@ from .const import (
     CONF_MQTT_EXTERNAL_PORT,
     CONF_PROXY_ENABLED,
     CONF_PROXY_HOST,
+    CONF_RTSP_TRANSPORT,
     CONF_SERIAL,
     CONFIG_VERSION_5,
     DEFAULT_GCODE_PRINTER_DOWNLOAD,
+    DEFAULT_RTSP_TRANSPORT,
     DOMAIN,
     LOGGER,
     WEBSOCKET_PORT,
@@ -2317,6 +2319,9 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             printer_data[CONF_ALLOW_PRINTER_OFFLINE] = bool(
                 user_input.get(CONF_ALLOW_PRINTER_OFFLINE, False)
             )
+            printer_data[CONF_RTSP_TRANSPORT] = user_input.get(
+                CONF_RTSP_TRANSPORT, DEFAULT_RTSP_TRANSPORT
+            )
 
             return self.async_create_entry(
                 title=printer.name,
@@ -2343,6 +2348,14 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             vol.Required(
                 CONF_ALLOW_PRINTER_OFFLINE, default=False
             ): selector.BooleanSelector(selector.BooleanSelectorConfig()),
+            vol.Required(CONF_RTSP_TRANSPORT, default=DEFAULT_RTSP_TRANSPORT): (
+                selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=["tcp", "udp"],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                )
+            ),
         }
 
     async def async_step_mqtt_options(

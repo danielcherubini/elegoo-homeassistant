@@ -25,6 +25,7 @@ from custom_components.elegoo_printer.const import (
     CC2_VIDEO_PATH,
     CC2_VIDEO_PORT,
     CONF_CAMERA_ENABLED,
+    CONF_RTSP_TRANSPORT,
     LOGGER,
     VIDEO_ENDPOINT,
     VIDEO_PORT,
@@ -1158,12 +1159,13 @@ class ElegooStreamCamera(ElegooVideoStreamLifecycle, Camera):
             CONF_CAMERA_ENABLED, False
         )
 
-        # For MJPEG stream. Matches Lychee's RTSP handling exactly:
-        # UDP transport, no buffering, error detection ignored.
-        # Lychee also sends a 30s RTSP keep-alive ping (getParameter)
-        # to prevent the server from timing out the session.
+        # RTSP transport: TCP is the default for Jupiter 2 (reliable across
+        # subnets). UDP is optional for same-subnet setups (lower latency).
+        # Other printers use UDP to match Lychee's behaviour.
+        entry = coordinator.config_entry
+        transport = entry.data.get(CONF_RTSP_TRANSPORT, "udp")
         self._extra_ffmpeg_arguments = (
-            "-rtsp_transport udp -fflags nobuffer -err_detect ignore_err"
+            f"-rtsp_transport {transport} -fflags nobuffer -err_detect ignore_err"
         )
         self._active_mjpeg_processes: set[ElegooCameraMjpeg] = set()
         self._init_video_lifecycle(self._printer_client)
