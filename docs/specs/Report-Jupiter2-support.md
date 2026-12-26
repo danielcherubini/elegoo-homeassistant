@@ -1,98 +1,97 @@
 # Jupiter 2 Support — Modification Report
 
-**Integration:** `elegoo_printer` (Home Assistant custom component, `custom_components/elegoo_printer/`)
-**Report date:** 2026-12-25 (updated)
-**Status:** Implemented, unit-tested, and validated against a live printer (192.168.49.99, fw 01.00.02.25).
-
----
+**Updated 26 December 2026** · [Elegoo Printer integration](../../custom_components/elegoo_printer/) · Revision `dba9323`
 
 ## 1. Summary
 
-The Elegoo Jupiter 2 (resin MSLA) is now a fully supported printer in the
-`elegoo_printer` integration. Unlike the existing supported printers, the Jupiter 2
-does **not** speak SDCP (the MQTT/WebSocket protocol used by the Chitu-based Mars,
-Saturn, Neptune and Centauri ranges). It runs a **plain HTTP/JSON LAN API** (internally
-"Elegoo5") on port 8080, served by its own on-device Linux application (`ds_gui`).
+The Elegoo Jupiter 2 is a resin MSLA printer that uses the Elegoo5 HTTP/JSON
+API on port 8080. The integration supports manual setup, status polling,
+resin and heater readings, a live camera, and file upload over the LAN.
+The printer accepts one authenticated client at a time. A second app holding
+that session can prevent Home Assistant from connecting.
 
-The work consisted of:
+**Firmware 01.00.02.25** crashed its HTTP server twice during tests of
+`POST /api/print/start`. Leave **Start print after upload** unchecked and start
+the job on the printer's touchscreen. Pause, resume and stop remain unverified
+on this firmware.
 
-1. Reverse-engineering the Jupiter 2 protocol from the **Lychee Slicer** binary
-   (Electron/webpack, `renderUI.js` / `renderCLI.js`) and cross-checking it against
-   the **Elegoo SatelLite** binary (`EleNetManager.dll`) and the **Jupiter 2 firmware**
-   (`ds_gui` ELF binary from the 01.00.02.14 update package).
-2. Live-probing a real printer to confirm and refine the protocol (field names, auth
-   shape, which endpoints require a session, temperature units, camera behaviour,
-   file listing, print history, firmware bugs).
-3. Adding a new self-contained `jupiter2/` transport package that mirrors the existing
-   `cc2/` package in layout and test conventions.
-4. Wiring the new transport into the integration's existing extension points
-   (transport enum, model classification, API client factory, config/options flow,
-   services, entity gating, translations, README).
+### Changes since the previous report
 
-All changes are additive. No existing printer's behaviour is altered.
+| Area | Current behavior | What to do |
+| --- | --- | --- |
+| Upload card | The integration registers a versioned Lovelace module. The card accepts a file from the computer running the dashboard. | Add a Manual card using the Jupiter 2 config entry ID. Existing card YAML still works. |
+| File handling | Home Assistant reads temporary parts as one print file and removes them when the service finishes. | Allow temporary space for the full file. Existing `file_path` automations keep their source files. |
+| Print times | Current, Remaining and Total Print Time keep their entity IDs and now show text such as `1 hr 40 mins`. | **Update numeric automations** to read the `minutes`, `seconds` or `milliseconds` attribute. |
+| Chamber Light | The same read-only sensor now displays **On** or **Off**. | Existing on/off triggers still work. |
+| Temperatures | The integration supplies Celsius readings. Home Assistant converts them for display. | Choose the display unit in Home Assistant. |
+| Controls | Jupiter 2 has dedicated Pause, Resume and Stop buttons with state-dependent availability. | Use the touchscreen on the tested firmware. |
 
----
+[Set up the card](#41-add-the-card) · [Troubleshoot loading](#42-troubleshooting-card-loading) · [Update time automations](#51-print-times) · [Check test results](#6-validation)
 
-## 2. Protocol (what was learned and verified)
+## 2. Protocol and evidence
 
-The Jupiter 2 runs its own HTTP server — an "inverted" architecture analogous to how
-the Centauri Carbon 2 (CC2) runs its own MQTT broker. Key facts, verified live:
+The protocol investigation used Lychee Slicer 8.0.7's `WifiElegoo5Printer`
+driver (`renderUI.js` and `renderCLI.js`), the SatelLite route table
+(`EleNetManager.dll`) and `ds_gui` from the 01.00.02.14 firmware package.
+The live observations below came from a Jupiter 2 running **01.00.02.25**.
+The [connectivity research](../research/elegoo-jupiter-2-connectivity.md)
+records the earlier investigation. This report describes the current implementation.
 
 ### 2.1 Ports
 
-| Port | Service | Notes |
-|------|---------|-------|
-| 8080 | HTTP/JSON API | The Elegoo5 control plane |
-| 8081 | WebSocket status push | Read-only; pushes the same shape as `GET /status`. Used by SatelLite; the integration polls instead (future work to consume this). |
-| 8554 | RTSP camera | H.264 High, 1280×720@30. Served by `v4l2rtspserver`. |
-| 80 | Static file server | BusyBox httpd serving the `.goo` print files in `/video/`. Not the API. |
-| 22 | SSH | Open (used only for manual inspection). |
+| Port | Service | Integration use |
+| --- | --- | --- |
+| 8080 | Elegoo5 HTTP/JSON | Discovery, login, polling, upload, history and control requests |
+| 8081 | WebSocket | Live status frames were observed. The integration currently polls HTTP. |
+| 8554 | RTSP | H.264 High profile, 1280 × 720 at 30 fps on the test printer |
+| 80 | BusyBox HTTP server | Fallback directory listing under `/video/` |
+| 22 | SSH | Observed during inspection. Home Assistant does not use it. |
 
-### 2.2 Routes (relative to `http://<ip>:8080`)
+### 2.2 Routes on `http://<printer-ip>:8080`
 
-| Method | Route | Auth | Purpose |
-|--------|-------|------|---------|
-| GET | `/info` | **No** | Discovery / identity (name, model, id, ip, firmware, camera, binder) |
-| GET | `/status` | **No** | Live machine + print status (verified: does not require `x-api-key`) |
-| GET | `/login` | `X-Client-IP` header | Establish session → returns `api_key` |
-| POST | `/logout` | `x-api-key` | End session (releases the binding) |
-| GET | `/api/space` | `x-api-key` | Free storage bytes |
-| GET | `/api/files` | `x-api-key` | File listing — **"Handler not found" on fw 01.00.02.25** (falls back to port 80) |
-| GET | `/api/history` | `x-api-key` | Print task history with thumbnails (verified live: 33 entries) |
-| POST | `/api/upload/start` | `x-api-key` | Begin an upload session |
-| POST | `/api/files/internal` | `x-api-key` + chunk headers | Multipart chunk upload |
-| POST | `/api/upload/stop` | `x-api-key` | Abort an upload |
-| POST | `/api/delete` | `x-api-key` | Delete a file (`path=/mnt/UDISK/<name>`) |
-| POST | `/api/print/start` | `x-api-key` | Start a job — **crashes the HTTP server on fw 01.00.02.25** |
-| POST | `/api/print/pause` | `x-api-key` | Pause / resume (same route, `pause` flag) |
-| POST | `/api/print/stop` | `x-api-key` | Stop a job |
-| GET | `/api/printer/livecamera` | `x-api-key` | Returns the RTSP `rtsp_url` |
+| Method | Route | Authentication | Purpose |
+| --- | --- | --- | --- |
+| GET | `/info` | None | Identity, firmware, camera capability and current session owner |
+| GET | `/status` | None | Machine and print status |
+| GET | `/login` | `X-Client-IP` | Obtain an API key |
+| POST | `/logout` | `x-api-key` | Release the session |
+| GET | `/api/space` | `x-api-key` | Free storage in bytes |
+| GET | `/api/files` | `x-api-key` | File list. Returned “Handler not found” on the test printer. |
+| GET | `/api/history` | `x-api-key` | Print history and embedded thumbnails |
+| POST | `/api/upload/start` | `x-api-key` | Start a file transfer |
+| POST | `/api/files/internal` | `x-api-key` and chunk headers | Send a numbered chunk |
+| POST | `/api/upload/stop` | `x-api-key` | Abort a transfer |
+| POST | `/api/delete` | `x-api-key` | Delete a printer file. Untested on hardware. |
+| POST | `/api/print/start` | `x-api-key` | Start a stored job. Crashed the HTTP server on 01.00.02.25. |
+| POST | `/api/print/pause` | `x-api-key` | Pause or resume |
+| POST | `/api/print/stop` | `x-api-key` | Stop the job |
+| GET | `/api/printer/livecamera` | `x-api-key` | Request `rtsp_url` |
 
-### 2.3 Authentication & the single-client binding model
+### 2.3 Authentication and single-client binding
 
-- `GET /login` is sent with an `X-Client-IP` header carrying the client's own LAN IP
-  (resolved via the existing `PrinterData.get_local_ip()` UDP-socket trick).
-- **Success** response shape (verified live):
-  `{ "timestamp": 144688, "code": 200, "msg": "登录成功", "api_key": "…" }`
-  — note there is **no `success` field**; the gate is `code == 200` and a present
-  `api_key`.
-- **Failure** response shape:
-  `{ "timestamp": 93273566, "code": 400, "msg": "IP already bound by 192.168.1.34" }`.
-  The printer allows **exactly one authenticated client at a time**. If another app
-  (Lychee, SatelLite, the Elegoo Matrix app) holds the binding, login fails with
-  `code: 400`. The integration surfaces the printer's `msg` for diagnostics.
-- Every authenticated request carries `x-api-key: <api_key>`.
-- `GET /info` and `GET /status` do **not** require auth, so the coordinator can read
-  status even while another app holds the binding.
-- The `binder` field in `/info` reports which client IP currently holds the binding.
-- The binding **persists after the app closes** (no timeout observed); a power-cycle
-  is required to release it if the client doesn't cleanly logout.
+`PrinterData.get_local_ip()` supplies the address for the `X-Client-IP` login
+header. A successful login has `code: 200` and a nonempty `api_key`. Login uses
+`code` and `msg` where other routes commonly use `success` and `message`.
+Subsequent authenticated requests carry the key in the `x-api-key` header.
 
-### 2.4 Status fields & enums
+The printer reports the current client IP in `/info` under `binder`. When
+another client owns the session, login can return `code: 400` with
+`IP already bound by <ip>`. The integration includes that message in the
+connection error log. Disconnect the other client cleanly and retry. During
+testing, closing the app sometimes left the binding in place. If it persists,
+power-cycle the printer when idle. A successful `POST /logout` released it.
 
-`/status` returns `{ success, status: { … } }` where `status.CurrentStatus` is a single
-int and `status.PrintInfo.Status` is a single int. Verified enum tables (from the
-slicer, confirmed against live data):
+The printer answers `/info` and `/status` without a key. Home Assistant still
+tests login during setup, and the coordinator requires a connected client
+before refreshing. A successful manual status request alone does not establish
+that Home Assistant can connect.
+
+### 2.4 Status fields and mappings
+
+`GET /status` returns a `status` object. Both `CurrentStatus` and
+`PrintInfo.Status` are integers. The following tables describe the mappings in
+[`JupiterStatusMapper`](../../custom_components/elegoo_printer/jupiter2/models.py).
+Unit tests exercise the codes, including states that were never observed live.
 
 **CurrentStatus (machine)**
 
@@ -100,7 +99,7 @@ slicer, confirmed against live data):
 |------|------|--------------------------|
 | 0 | Idle | IDLE |
 | 1 | Printing | PRINTING |
-| 2 | Transfering | FILE_TRANSFERRING |
+| 2 | Transferring | FILE_TRANSFERRING |
 | 3 | ExposureTest | EXPOSURE_TESTING |
 | 4 | DeviceSelfCheck | DEVICES_TESTING |
 | 5 | CopyFile | FILE_TRANSFERRING |
@@ -125,495 +124,472 @@ slicer, confirmed against live data):
 | 13 | Feeding | LOADING |
 | 14 | Exposure | PRINTING |
 
-Useful live-verified fields mapped to the shared models:
+| Printer field | Mapping and interpretation |
+| --- | --- |
+| `TempOfResin`, `TempOfResinTarget` | Vat temperature and target in °C |
+| `TempOfUVLED` | UV LED temperature in °C |
+| `TankHeater` | Heater state. A value of `1` indicates heating. |
+| `Light` | Read-only chamber lamp state. `1` means on, `0` means off. A missing value defaults to off. |
+| `ReleaseFilm`, `FEPcount` from `/info` | Release film counter and the value mapped to the shared Release Film Max field |
+| `PrintInfo.CurrentTicks`, `PrintInfo.LeftTicks` | Elapsed and remaining seconds. The mapper multiplies each by 1,000 for the shared millisecond model and adds them when both are available. |
+| `PrintInfo.CurrentLayer`, `PrintInfo.TotalLayer` | Current and total layers. Remaining layers are clamped at zero. |
+| `PrintInfo.Filename` | Job name and the source of a synthetic task ID for matching successive polls |
 
-- `TempOfResin` → `temp_of_tank`, `TempOfResinTarget` → `temp_target_tank`,
-  `TankHeater` → `heat_status`. **The API always sends raw Celsius.** The
-  `IsFahrenheit` flag indicates the screen's *display* unit preference, not the wire
-  unit. When the flag is set, the integration converts C→F so HA matches what the
-  user sees on the printer screen (verified: API sent 29 with flag=1, screen showed
-  84°F, 29°C = 84.2°F).
-- `CurrentTicks` / `LeftTicks` are in **seconds** and are multiplied by 1000 to match
-  the `PrintInfo` millisecond convention.
-- `PreviousStatus`, `ReleaseFilm`, `TimeLapseStatus`, `ForeignObjectDetectionState/Time`,
-  `TempOfUVLED`, `Camera`, `AutoResinFeed` are available but not currently
-  surfaced as entities.
-- `Light` (0 = off, 1 = on) **is** surfaced as a read-only binary sensor
-  ("Chamber Light", `mdi:lamp`, `device_class=LIGHT`). The field is read-only on
-  this firmware — there is no local control endpoint (§2.11).
+`IsFahrenheit` describes the printer screen's unit.
+The live API returned `29` while the printer showed 84 °F. The mapper preserves
+29 °C even with `IsFahrenheit=1`. Home Assistant can display that value as
+84.2 °F. Converting it in the mapper would cause a second conversion.
 
-### 2.5 File upload (mirrors the slicer's `sendFile`)
+The status payload also includes fields such as `PreviousStatus`,
+`TimeLapseStatus`, `ForeignObjectDetectionState`, `ForeignObjectDetectionTime`
+and `AutoResinFeed`. These have no dedicated entities in this integration.
 
-1. `GET /api/space` (auth) → available bytes.
-2. Compute the **MD5** of the whole file (run in an executor; `hashlib.md5(usedforsecurity=False)`).
-3. Split into **5 MiB** chunks.
-4. `POST /api/upload/start` (auth).
-5. For each chunk (1-based index), `POST /api/files/internal` as **multipart form-data**
-   with body field `file_chunk` and these headers: `file_md5` (whole-file MD5),
-   `file_size` (total bytes), `chunk_size` (this chunk's bytes), `file_name`,
-   `chunk_index`, `total_chunks`, and `x-api-key`.
-6. The final chunk's response must contain `{ "Upload complete": true }`.
-7. On any failure, `POST /api/upload/stop` (best-effort) then raise.
+### 2.5 File upload
 
-**Verified live:** 27 MB file uploaded in 6 chunks, appeared in the file list.
+The user selects **one file**. The two transfers use different request sizes.
+
+| Transfer | Request size | Reason |
+| --- | --- | --- |
+| Browser → Home Assistant | Up to **50 MiB** per part | Leaves room below the 100 MiB request limit configured by the project's pinned Home Assistant file upload component. A file up to 50 MiB needs one request. |
+| Home Assistant → Jupiter 2 | Up to **5 MiB** per chunk | Matches the existing uploader and Lychee's `sendFile` behavior. A full browser part supplies ten printer chunks. |
+
+The 50 MiB size is a card implementation choice. Each 5 MiB printer chunk
+holds up to 5,242,880 bytes. Testing did not establish whether the printer
+accepts an entire large file in one request.
+
+1. The card sends each slice in order as the `file` field of an authenticated
+   multipart `POST /api/file_upload` to Home Assistant. It collects the returned
+   file IDs and sends them to `elegoo_printer.jupiter2_upload` in one service call.
+2. The service checks that the entry is loaded and uses `Jupiter2Client`. It
+   serializes uploads and optional print starts with a lock on that client.
+3. The uploader reads the parts in order, computes the whole-file MD5 required
+   by the printer and checks the total against the browser's byte count. It
+   rejects an empty file or size mismatch before starting the printer transfer.
+   It reads across part boundaries without creating a second full copy.
+4. `POST /api/upload/start` opens the printer's transfer session. Each subsequent
+   `POST /api/files/internal` contains a multipart `file_chunk` and the headers
+   `file_md5`, `file_size`, `chunk_size`, `file_name`, `chunk_index`,
+   `total_chunks` and `x-api-key`. Numbering starts at 1. The last chunk may be
+   shorter than 5 MiB.
+5. The printer must confirm `"Upload complete": true` on the last chunk.
+   After a transfer has started, a failure or cancellation triggers a
+   best-effort `POST /api/upload/stop`. The optional print command runs only
+   after the printer confirms the upload.
+
+`GET /api/space` supplies free space during status refresh. The uploader does
+not perform a separate free-space check before sending a file. Section 4.4
+covers temporary storage and cleanup.
 
 ### 2.6 Print control
 
-- Start: `POST /api/print/start`, form body
-  `{ "file_path": "/<filename>", "overwrite": "false", "type": "local" }`
-  (note the **leading slash** on `file_path`).
-- Pause / resume: `POST /api/print/pause`, form body `{ "pause": "true" | "false" }`.
-- Stop: `POST /api/print/stop` (no body).
-- Form bodies are sent as `application/x-www-form-urlencoded`.
+The client submits form data as `application/x-www-form-urlencoded`. Start
+uses `file_path=/<filename>`, `overwrite=false` and `type=local`. The leading
+slash refers to printer storage. Pause and resume share one route with
+`pause=true` or `pause=false`. Stop has no request body.
 
-**Firmware bug (01.00.02.25):** `/api/print/start` crashes the HTTP server (connection
-drops, requires reboot). Reproduced twice with both httpx and raw curl. The request
-format matches Lychee's driver exactly. Likely affects `/api/print/pause` and
-`/api/print/stop` as well (untested — server was down). Print control via API is
-**not reliable** on this firmware; use the printer's touchscreen.
+On firmware 01.00.02.25, two start attempts using HTTPX and curl dropped the
+connection and left the HTTP server unresponsive until reboot. Pause, resume
+and stop have tests for the outgoing requests. Their behavior on the physical
+printer remains unknown.
 
 ### 2.7 Camera
 
-- `GET /api/printer/livecamera` (auth) → `{ success, rtsp_url }`.
-- `rtsp_url` is of the form `rtsp://<ip>:8554/camera` (**no api_key in the URL**).
-- The RTSP stream only produces frames **after** an HTTP session is active
-  (login + a `livecamera` request); there is a ~5 s warm-up. The existing
-  `ElegooStreamCamera` (ffmpeg-based RTSP camera) path is reused.
-- **RTSP transport**: TCP is the default for Jupiter 2 (verified zero packet loss
-  cross-subnet; UDP drops ~13 packets per 10-frame sample). A SelectSelector in the
-  Jupiter 2 options flow (`rtsp_transport`) lets the user switch to UDP for
-  same-subnet / lower-latency setups. Other printers default to UDP (matches
-  Lychee behaviour).
-- There is no SDCP-style "enable/disable video" command; the RTSP server is always
-  running, so `set_printer_video_stream()` is a documented no-op for this transport.
-- **Verified live:** H.264 High profile, 1280×720@30fps. Frame captured to
-  `j2_camera_test.jpg` (92 KB). Camera works while idle (lid open, dark image due to
-  internal light off).
+After login, `GET /api/printer/livecamera` returns the RTSP URL. The client
+caches it and can fall back to `rtsp://<printer-ip>:8554/camera`. The URL has no API
+key. Live tests needed an active session and a camera request before frames
+arrived, with about five seconds of warm-up. Knowing the fallback URL alone
+does not guarantee a picture.
+
+The standard `ElegooStreamCamera` entity uses FFmpeg to convert RTSP to MJPEG.
+The Jupiter 2 setup form defaults to TCP. In a cross-subnet sample, TCP showed
+no packet loss while UDP lost about 13 packets per ten frames. UDP remains
+available for same-subnet setups. The earlier custom camera card and WebSocket
+video bridge were removed. The remaining dashboard JavaScript handles uploads.
 
 ### 2.8 File listing
 
-- `/api/files` returns "Handler not found" on fw 01.00.02.25 (not implemented).
-- **Fallback:** port 80 (BusyBox httpd) serves the `.goo` files from `/video/` as an
-  HTML directory listing. The integration parses this listing (regex on `<a href>`
-  tags) to build the file dict.
-- **Verified live:** 3 files returned with correct names and sizes (151 MB, 183 MB,
-  873 MB), plus a 4th file after upload (27 MB).
+`GET /api/files` returned “Handler not found” on firmware 01.00.02.25.
+If that endpoint fails or yields no usable entries, `get_file_list()` reads
+the BusyBox directory at `http://<printer-ip>/video/` on port 80. It parses
+the filenames and reported sizes into a dictionary keyed by name. The live
+listing showed three files of about 151, 183 and 873 MB, plus a fourth file
+after the 27 MB test upload.
 
 ### 2.9 Print history
 
-- `GET /api/history` (auth) returns a list of task objects.
-- **Verified live:** 33 entries with fields: `id`, `name`, `path`, `time` (seconds
-  duration), `uuid`, `layer`, `state_id` (0=completed, 1=printing, 2=canceled,
-  3=error), `start_time` (unix), `volume` (mm³), `state_str`, `image_w`/`image_h`
-  (116×116), `image_b64` (base64 JPEG thumbnail).
-- Mapped to `PrintHistoryDetail` objects: `task_name`, `begin_time`, `end_time`,
-  `already_print_layer`, `thumbnail` (base64), `task_status` (state_id==1→4 active,
-  else→1 done).
+`GET /api/history` returned 33 tasks on the test printer. Records contained
+`id`, `uuid`, `name`, `path`, `start_time` (Unix time), `time` (seconds), `layer`,
+`volume` (mm³), `state_id`, `state_str` and a 116 × 116 JPEG in `image_b64`
+with `image_w` and `image_h`.
 
-### 2.10 File delete
+The history cache uses the UUID or record ID and computes the end time from
+start plus duration when available. The printer distinguishes completed (0),
+printing (1), cancelled (2) and error (3). The current `PrintHistoryDetail`
+mapping groups them into active (4) for printing and done (1) for the rest.
+Live status supplies a filename-based task ID that can differ from a history
+UUID. The current-task lookup creates a record if no matching cache entry exists.
 
-- `POST /api/delete` (auth), form body `{ "path": "/mnt/UDISK/<filename>" }`.
-- From the SatelLite route table (exists on firmware; not yet tested live to avoid
-  deleting files).
+### 2.10 Printer file deletion
 
-### 2.11 Light control — NOT available locally
+The client implements `POST /api/delete` with the form field
+`path=/mnt/UDISK/<filename>` based on the SatelLite route table. No live
+deletion was attempted. Removing Home Assistant's temporary upload files
+never calls this route.
 
-- The `ds_gui` binary contains `http::LightHandler` (in
-  `src/app/net/intranet/http/handlers/printer_handlers.cc`) but it is **not
-  registered** on the HTTP router in fw 01.00.02.25.
-- Two LEDs exist (confirmed in firmware source):
-  - `/sys/devices/platform/ds_ambient_led/leds/ds-ambi-led/brightness` — chamber/ambient light
-  - `/sys/devices/platform/ds_uv_led/leds/ds-uv-led/brightness` — UV print light
-- The light is controllable via: (1) the printer's touchscreen, (2) Elegoo's cloud
-  (Agora RTM or MQTT, requiring account binding to `device.elegoo.com.cn`).
-- The `Light` field in `/status` is read-only (0 = off, 1 = on).
-- **No local HTTP, WebSocket, or MQTT endpoint for light control exists.**
+### 2.11 Chamber light
 
----
+The firmware analysis found `http::LightHandler` in `ds_gui` and separate
+device paths for the chamber and UV LEDs.
 
-## 3. New files
+| LED | Firmware path |
+| --- | --- |
+| Chamber | `/sys/devices/platform/ds_ambient_led/leds/ds-ambi-led/brightness` |
+| UV exposure | `/sys/devices/platform/ds_uv_led/leds/ds-uv-led/brightness` |
 
-All under `custom_components/elegoo_printer/jupiter2/`. The package intentionally
-mirrors `cc2/` in structure and test conventions.
+No local light-control route was found on the tested firmware. The printer's
+touchscreen and Elegoo cloud app can control the chamber light. Home Assistant
+reads the `Light` field from `/status` and exposes a read-only binary sensor.
 
-### 3.1 `jupiter2/const.py` (~50 lines)
-Protocol constants: `JUPITER_HTTP_PORT = 8080`, `JUPITER_WS_PORT = 8081`, all route
-strings (including `JUPITER_ROUTE_HISTORY`, `JUPITER_ROUTE_DELETE`), the
-`x-api-key` / `X-Client-IP` header names, `JUPITER_STATUS_TIMEOUT = 5.0`,
-`JUPITER_UPLOAD_CHUNK_SIZE = 5 MiB`, `JUPITER_UPLOAD_START_TIMEOUT = 30.0`,
-`JUPITER_MAX_CONSECUTIVE_FAILURES = 3`, `JUPITER2_MODEL = "Jupiter 2"`,
-`JUPITER_FILE_SERVER_PORT = 80`, `JUPITER_FILE_SERVER_PATH = "/video/"`,
-`CONF_RTSP_TRANSPORT = "rtsp_transport"`, `DEFAULT_RTSP_TRANSPORT = "tcp"`.
+## 3. Implementation
 
-### 3.2 `jupiter2/types.py` (68 lines)
-`total=False` `TypedDict`s documenting the wire payloads: `JupiterInfo`,
-`JupiterPrintInfo`, `JupiterStatus`, `JupiterFileEntry`, `JupiterFileList`,
-`JupiterSpace`, `JupiterCamera`.
+### 3.1 Printer setup and connection
 
-### 3.3 `jupiter2/discovery.py` (118 lines)
-`JupiterDiscovery` — a **directed probe** (the Jupiter 2 has no broadcast discovery).
-- `_fetch_info(ip, timeout)`: blocking `urllib.request.urlopen` on `GET /info` (meant
-  to run in an executor). Returns the parsed body, or `None` when nothing answers like
-  a Jupiter 2 (no dict, or no `success`).
-- `discover(ip, *, timeout) → Printer | None`: builds a `Printer` with
-  `transport_type = JUPITER_HTTP`, `printer_type = RESIN`, `protocol_version = V1`,
-  `camera_enabled` from `info["camera"]`, firmware from `info["firmware"]`, and
-  `CONF_RTSP_TRANSPORT` (default `"tcp"`) via the options flow.
-  `mqtt_broker_enabled` and `proxy_enabled` are both forced `False`.
-- `discover_as_printers(ip, *, timeout) → list[Printer]`: returns `[printer]` or `[]`,
-  matching the shape of `CC2Discovery.discover_as_printers` so the config-flow
-  fallback chain stays uniform.
+1. In Home Assistant, open **Settings → Devices & services → Add integration →
+   Elegoo Printer**, choose manual IP entry and enter the printer's LAN address.
+   The Jupiter 2 has no known broadcast discovery mechanism. After the SDCP
+   and CC2 probes and a direct WebSocket check, the manual flow tries
+   `GET /info` on port 8080.
+2. `JupiterDiscovery` validates the response and reads the printer ID, name,
+   firmware and camera capability. It sets `PrinterType.RESIN`,
+   `TransportType.JUPITER_HTTP` and `ProtocolVersion.V1`. V1 selects the
+   appropriate shared entity sets. The HTTP client handles status and
+   commands, with the embedded MQTT broker and proxy disabled. Model names
+   containing “Jupiter” select the resin classification. Only the HTTP
+   transport selects the Jupiter 2 features.
+3. Choose whether to enable the camera and select TCP or UDP. Setup attempts
+   login and logs out after a successful connection test. A binding failure
+   includes the printer's diagnostic message in the logs.
+4. The options flow also exposes the IP address and **Printer is often switched
+   off**. With offline setup enabled, entities can remain unavailable until
+   the printer is reachable again.
 
-### 3.4 `jupiter2/models.py` (~260 lines)
-`JupiterStatusMapper` — maps the wire payloads onto the shared
-`PrinterStatus` / `PrinterAttributes` models.
-- `MACHINE_STATUS_MAP` and `PRINT_STATUS_MAP` (the tables in §2.4).
-- `map_status(info, status, printer_type) → PrinterStatus`: reads `CurrentStatus` as a
-  single int, maps temperatures (with C→F conversion when `IsFahrenheit` is set) and
-  vat-heater state, and delegates to `_map_print_info`.
-- `_to_display(value)`: converts Celsius to Fahrenheit if `IsFahrenheit=1`, else
-  passes through.
-- `_map_print_info(printer, printer_type) → PrintInfo`: maps `PrintInfo.Status`,
-  layers, ticks (×1000), progress via `compute_percent_complete`, filename, a stable
-  `task_id` derived from the filename hash, and logs unrecognised codes.
-- `map_attributes(info, printer) → PrinterAttributes`: builds the SDCP-shaped
-  `Attributes` dict (Name, MachineName, BrandName, ProtocolVersion=V1,
-  FirmwareVersion, MainboardIP, MainboardID, SDCPStatus=1, CameraStatus).
+### 3.2 Client and shared data model
 
-### 3.5 `jupiter2/client.py` (~790 lines)
-`Jupiter2Client` — the async client. Uses **httpx** (not aiohttp) for the same reason
-the G-code downloader does: the printer's HTTP stack answers with inconsistent framing
-that aiohttp rejects.
-- `__init__(printer_ip, *, logger, printer, client_factory)`: `client_factory` is the
-  test seam (called as `client_factory(base_url=…, timeout=…)`).
-- `connect_printer(printer) → bool`: resolves the local IP for `X-Client-IP`, performs
-  `GET /login`, and stores the `api_key`. A failed login raises
-  `ElegooPrinterConnectionError` carrying the printer's `msg`/`code`.
-- `disconnect()`: best-effort `POST /logout` (releases the binding), clears
-  `api_key`/`client_ip`/`_info`/`_status`, closes the httpx client.
-- `_raw_request` / `_parse_json` / `_request`: HTTP plumbing. `_request` attaches
-  `x-api-key` when `auth=True`, builds urlencoded form bodies, maps HTTP ≥ 400 to
-  `ElegooPrinterConnectionError`, and validates the JSON shape.
-- `_note_success` / `_note_failure`: after 3 consecutive failures the session is
-  dropped (`is_connected=False`, credentials cleared) — mirroring the slicer's
-  `MAX_FAILED_REQUEST`.
-- `refresh_status()`: `is_connected` gate, then parallel `GET /info` + `GET /status`
-  (both `auth=False`), caches them, and updates `printer_data.status`/`attributes`
-  via the mapper.
-- `get_printer_status()` / `get_printer_attributes()`: serve the cache when
-  disconnected (so a powered-off printer doesn't fabricate live data), else refresh.
-- `set_printer_video_stream(*, enable)`: **no-op** (RTSP server is always running).
-- `get_printer_video(*, enable)`: `GET /api/printer/livecamera` → stores `rtsp_url` on
-  `printer_data.video.video_url`.
-- `get_file_list()`: tries `/api/files` (auth) first; on "Handler not found" or
-  failure, falls back to parsing the port 80 BusyBox directory listing
-  (`_fetch_file_list_port80`). Returns a name→entry dict.
-- `_fetch_file_list_port80()`: `GET http://<ip>:80/video/` (no auth), parses the HTML
-  directory listing with regex, returns name→{name, size, path} dict.
-- `get_print_history()`: `GET /api/history` (auth), returns list of raw dicts, `[]`
-  on error.
-- `_fetch_and_cache_history()`: maps raw history dicts to `PrintHistoryDetail`
-  objects, populates `printer_data.print_history`. TaskStatus: state_id==1→4 (active),
-  else→1 (done). Thumbnail = `image_b64`. BeginTime/EndTime from `start_time` + `time`.
-- `async_get_printer_historical_tasks()`: calls `_fetch_and_cache_history()` then
-  returns `printer_data.print_history`.
-- `delete_file(filename)`: `POST /api/delete` (auth) with form
-  `{path: "/mnt/UDISK/<filename>"}`. Returns bool.
-- `get_free_space() → int | None`.
-- `print_start(filename, *, overwrite=False)`, `print_pause()`, `print_resume()`
-  (via `_set_pause(*, pause)`), `print_stop()`.
-- `async_get_printer_current_task()`: builds a `PrintHistoryDetail` from the live
-  status cache or the history cache.
-- `async_get_current_print_thumbnail()`: returns the base64 thumbnail from history.
-- G-code job no-ops: `restore_gcode_job(data)` (pass) and `on_gcode_job_change = None`.
+- [`api.py`](../../custom_components/elegoo_printer/api.py) constructs
+  `Jupiter2Client` for the HTTP transport and checks port 8080 during
+  connection and reconnection. The device configuration link points to
+  `http://<printer-ip>:8080`.
+- [`client.py`](../../custom_components/elegoo_printer/jupiter2/client.py)
+  uses HTTPX for printer requests because the printer sometimes returns
+  inconsistent HTTP framing. It fetches `/info` and `/status` concurrently
+  and reads storage space separately. Three consecutive status failures clear
+  the session key, client IP and cached raw responses. A successful refresh
+  resets the counter.
+- [`models.py`](../../custom_components/elegoo_printer/jupiter2/models.py)
+  maps responses into `PrinterStatus`, `PrintInfo` and `PrinterAttributes`.
+  The camera capacity fields are compatibility defaults of one allowed
+  stream and zero connected streams. They do not measure live viewer counts.
+- [`upload.py`](../../custom_components/elegoo_printer/jupiter2/upload.py)
+  uses Home Assistant's shared aiohttp session. `_inspect_upload` computes the
+  digest, total byte count and part lengths. `_read_chunk_blocking` reads the
+  required byte range across one or more parts. Both run in an executor.
+  The uploader supports synchronous or asynchronous progress callbacks.
+  The configured connection and read timeouts for upload requests are 10 and
+  30 seconds respectively.
+- [`config_flow.py`](../../custom_components/elegoo_printer/config_flow.py)
+  stores the selected RTSP transport at setup. `camera.py` reads it from the
+  config entry's data and falls back to UDP if absent. The shared `const.py`
+  defines the Jupiter 2 setup default of TCP.
 
-### 3.6 `jupiter2/upload.py` (224 lines)
-`upload_file(session, base_url, api_key, path, filename, *, on_progress) → int`
-— the aiohttp multipart chunked uploader described in §2.5. MD5 and size are computed
-in an executor; chunks are read in the executor; the final chunk is gated on
-`"Upload complete": true`; any failure triggers `_upload_stop` before re-raising.
-Accepts both sync and async `on_progress` callbacks.
+### 3.3 Upload resource registration
 
-### 3.7 `jupiter2/__init__.py` (20 lines)
-Package docstring + re-exports `Jupiter2Client` and `JupiterDiscovery`.
+The original registration check examined the `ElegooPrinterApiClient`
+wrapper. The actual transport is its `client` property. Entry setup now checks
+`isinstance(client.client, Jupiter2Client)` and awaits card setup.
+[`manifest.json`](../../custom_components/elegoo_printer/manifest.json)
+declares `http` and `lovelace` alongside `ffmpeg` and `file_upload`.
 
-### 3.8 `jupiter2/tests/` (60 tests)
-Self-contained unit tests (no conftest), mirroring the `cc2/tests/` conventions:
+Despite its historical name,
+[`ws_bridge.py`](../../custom_components/elegoo_printer/jupiter2/ws_bridge.py)
+serves the static JavaScript and manages its Lovelace resource. It registers
+`/elegoo` without static cache headers and tolerates an existing route on reload.
+In storage mode it waits for Lovelace resources to load, then creates or updates
+the module by matching its path without the version query. The current URL is
+`/elegoo/jupiter2-upload-card.js?v=1.1.0`. The version in this URL identifies
+the card JavaScript and is independent of the integration release number.
 
-| Module | Tests | Covers |
-|--------|-------|--------|
-| `test_status_mapping.py` | 33 | Every machine + print status code, temperature mapping (C passthrough, C→F conversion, missing fields), tick scaling, light status (on/off/missing) |
-| `test_client.py` | 12 | Login success/failure/no-key/network-error, disconnect, status poll, print start/pause/stop bodies, not-connected, 3-strike drop |
-| `test_upload.py` | 8 | Single/multi-chunk, empty file, missing file, no-completion, HTTP 500, stop-on-failure, header capture |
-| `test_discovery.py` | 7 | Success, no-camera, timeout, no-success, JSON decode error, `discover_as_printers`, firmware field |
+The resource survives integration reloads. Deleting a Jupiter 2 entry removes
+the shared resource only when no other enabled Jupiter 2 entry remains.
+Home Assistant can retain the static route until restart. Resource registration
+errors are logged and do not prevent the printer from being set up.
+The card shows transfer results inline. The upload flow no longer logs every
+successful transfer or repeats card errors in the browser console.
 
-The client tests inject a fake httpx client through the `client_factory` seam; the
-upload tests use fake aiohttp sessions as plain functions returning sync
-async-context-manager response objects (an `AsyncMock` breaks `async with`).
+## 4. Dashboard and upload service
 
----
+### 4.1 Add the card
 
-## 4. Modified files
+1. Install the updated integration, restart Home Assistant and open a fresh
+   dashboard tab.
+2. Open **Settings → Devices & services → Elegoo Printer**. In the Jupiter 2
+   **configuration entry** menu (⋮), select **Copy entry ID**. The card needs
+   the Home Assistant config entry ID. The printer IP, device ID, entity ID and
+   `/info` ID are different identifiers.
+3. Edit the dashboard, add a **Manual** card and replace the placeholder below.
+   The integration installs the resource in storage mode. You decide where the
+   card appears.
 
-### 4.1 `sdcp/models/enums.py`
-- Added `TransportType.JUPITER_HTTP = "jupiter_http"` (+ docstring line).
-- `PrinterType.from_model`: added `"jupiter"` to `resin_keywords`. This makes both
-  the original Jupiter 2021 (Chitu SDCP) and the Jupiter 2 (Elegoo5 HTTP) classify as
-  `RESIN`, so the correct resin entity set is offered. The actual transport is chosen
-  from the printer's own `transport_type`, never from the model string.
+```yaml
+type: custom:jupiter2-upload-card
+entry_id: "YOUR_JUPITER_2_ENTRY_ID"
+printer_name: "Workshop Jupiter 2"  # Optional display name
+```
 
-### 4.2 `sdcp/models/printer.py`
-- Added `"Jupiter 2"` to `PRINTERS_WITH_VAT_HEATER` (was only `"Saturn 4 Ultra 16K"`).
-  This exposes the `PRINTER_STATUS_RESIN_VAT_HEATER` sensor entities (resin
-  temperature, target temperature, heater state) for the Jupiter 2. The temperature
-  data was already mapped in `jupiter2/models.py` but no sensor entity was created
-  without this list entry.
+Choose a local `.goo` or `.ctb` file, optionally change its name on the
+printer, and select **Upload**. A matching name can replace an existing
+printer file. Leave **Start print after upload** off on firmware 01.00.02.25.
 
-### 4.3 `sdcp/models/status.py`
-- Added `self.light: int = int(status.get("Light", 0))` to `PrinterStatus.__init__`
-  (after `platform_type`). This is the chamber light state (0 = off, 1 = on),
-  read-only on the Jupiter 2. The field is consumed by the new binary sensor
-  (§4.5).
+The [card](../../custom_components/elegoo_printer/jupiter2/static/jupiter2-upload-card.js)
+keeps the file selection through ordinary Home Assistant state updates.
+It blocks empty files and duplicate submissions, shows the current part
+while sending to Home Assistant, then indicates the printer transfer.
+Success clears the selection. A failed upload keeps the file available to
+retry. **Clear** resets the file, name and start option.
 
-### 4.4 `definitions.py`
-- New `PRINTER_BINARY_STATUS_JUPITER_LIGHT` tuple — a single
-  `ElegooPrinterBinarySensorEntityDescription` with `key="chamber_light"`,
-  `name="Chamber Light"`, `icon="mdi:lamp"`,
-  `device_class=BinarySensorDeviceClass.LIGHT`, and a `value_fn` that reads
-  `status.light == 1`.
+### 4.2 Troubleshooting card loading
 
-### 4.5 `binary_sensor.py`
-- Imported `PRINTER_BINARY_STATUS_JUPITER_LIGHT` and `TransportType`.
-- Added `if printer.transport_type == TransportType.JUPITER_HTTP: sensors.extend(PRINTER_BINARY_STATUS_JUPITER_LIGHT)`
-  after the vat-heater block, so the chamber light sensor appears only for Jupiter 2
-  entries.
+`Custom element doesn't exist: jupiter2-upload-card` means the dashboard
+has not registered the custom element. Opening the JavaScript URL only checks
+that the file is served. The dashboard must also load the file as a module.
 
-### 4.6 `api.py` (`ElegooPrinterApiClient`)
-- Imports `Jupiter2Client` and `JUPITER_HTTP_PORT`.
-- `async_create`: new **first** branch — `if printer.transport_type == JUPITER_HTTP`
-  constructs `Jupiter2Client(...)` and forces `_proxy_server_enabled = False` and
-  `_mqtt_broker_enabled = False` (the printer serves HTTP itself).
-- Updated all `isinstance` client-type tuples to include `Jupiter2Client`
-  (config-entry restore, MQTT-client exclusion, connect branching, reconnect).
-- Reachability probe: a TCP connect to `JUPITER_HTTP_PORT` (8080) for Jupiter 2, in
-  both `async_create` and `reconnect` (following the CC2 raw-socket pattern).
-- `elegoo_disconnect()` already delegates to `client.disconnect()`, which performs the
-  Jupiter 2 logout.
+- In storage mode, check **Settings → Dashboards → Resources** for the module
+  URL in section 3.3. Check the version before adding another entry.
+- If the resource already exists, hard-refresh the dashboard or open a new
+  tab. A fresh tab resolved the missing-element error in the live dashboard
+  check. Changing `entry_id` cannot register a missing JavaScript element.
+- For YAML-managed resources, add the module to the existing `lovelace.resources`
+  list yourself. The integration leaves this list under user control.
 
-### 4.7 `config_flow.py`
-- Imports `JupiterDiscovery`.
-- `_async_test_connection`: new `JUPITER_HTTP` branch that builds a `Jupiter2Client`,
-  calls `connect_printer`, and aborts with a connection error if it can't bind.
-- `_async_validate_input`: manual-IP fallback chain is now
-  **WebSocket → CC2 → Jupiter** (a third directed probe).
-- `async_step_discover_printers` and `async_step_manual_ip`: route a discovered
-  `JUPITER_HTTP` printer to the new `async_step_jupiter2_options()`.
-- New config-flow step `async_step_jupiter2_options` (shape of the resin options step):
-  `CONF_CAMERA_ENABLED` boolean (defaulting from the `/info` `camera` field) and
-  `CONF_RTSP_TRANSPORT` SelectSelector (TCP/UDP, default TCP).
-- Options flow: `TransportType.JUPITER_HTTP → "jupiter2_options"` added to
-  `_OPTIONS_STEP_IDS`; `async_step_init` routes Jupiter 2 entries to the new
-  `async_step_jupiter2_options_flow`, backed by `_jupiter2_options_schema()`
-  (IP address, camera enabled, allow-printer-offline).
+```yaml
+lovelace:
+  resources:
+    - url: /elegoo/jupiter2-upload-card.js?v=1.1.0
+      type: module
+```
 
-### 4.8 `__init__.py` (services)
-- Imports `Jupiter2Client`, `JUPITER_HTTP_PORT`, and `upload_file` (as
-  `jupiter2_upload_file`).
-- `_async_start_print`: new Jupiter 2 branch — resolves the `Jupiter2Client` and calls
-  `print_start(filename)`. (The CC2 error text was updated to name both supported
-  printers.)
-- **New `jupiter2_upload` service**:
-  - Schema: `entry_id` (required), `file_path` (required, local HA-host path),
-    `filename` (optional, defaults to the basename), `start` (optional bool, default
-    `False`).
-  - Handler: guards that the entry is a Jupiter 2, uploads via `upload_file` using the
-    shared aiohttp session, and — when `start` is `True` — chains `print_start`.
-    Returns a structured `{success, message/error, filename}`.
-- Registered in `async_setup`.
-- The pre-existing test that pinned the service count to 4 was updated to 5.
+### 4.3 `elegoo_printer.jupiter2_upload`
 
-### 4.9 `entity.py`
-`device_info` → `configuration_url`: a Jupiter 2 printer points to
-`http://<ip>:8080` (the printer's own UI) instead of the WebSocket `:3030` / proxy URL.
+The service accepts **exactly one** source. The file selector in Developer
+Tools uses Home Assistant's standard upload mechanism. Use the card for large
+files because it handles multiple requests automatically.
 
-### 4.10 `services.yaml`
-- New `jupiter2_upload` block (config-entry selector, file path, optional filename,
-  optional `start` boolean).
-- `start_print` description updated to mention Jupiter 2.
+| Field | Meaning |
+| --- | --- |
+| `entry_id` | Required. Selects a loaded Jupiter 2 config entry. |
+| `file` | A temporary Home Assistant upload ID or an ordered, nonempty list of distinct IDs. The card supplies these automatically. |
+| `file_path` | An existing file on the Home Assistant host. Use this for automations with a persistent source file. |
+| `file_size` | Optional positive byte count supplied by the card to detect an incomplete transfer. |
+| `filename` | Optional name on the printer. Defaults to the original basename. Paths and control characters are rejected. |
+| `start` | Optional Boolean, default `false`. Requests print start after upload confirmation. |
 
-### 4.11 Translations
-- `translations/en.json`: added `config.step.jupiter2_options` and
-  `options.step.jupiter2_options` (titles, descriptions, field labels).
-- **All 18 other locales** received the same keys (English fallback text), preserving
-  the leaf-key parity required by `test_every_en_key_exists_in_every_locale`.
+An existing automation can continue to read a file on the Home Assistant host.
 
-### 4.12 `pyproject.toml`
-Added per-file lint ignores for `jupiter2/tests/*.py` matching the `cc2/tests/`
-conventions (S101, SLF001, ANN*, PLR2004, TRY/EM, etc.).
+```yaml
+action: elegoo_printer.jupiter2_upload
+data:
+  entry_id: "YOUR_JUPITER_2_ENTRY_ID"
+  file_path: "/config/prints/model.goo"
+  start: false
+```
 
-### 4.13 `README.md`
-Replaced the "Jupiter 2 not supported (yet)" section with a "Jupiter 2 (Elegoo5
-HTTP)" section: protocol summary, what works (including vat heater sensors, print
-history, file list fallback, file delete), known limitations (including the
-print-start firmware bug, cloud-only light control, single-client binding), manual-IP
-setup steps, and network requirements.
+The card requests a service response over Home Assistant's WebSocket and
+checks `response.success`. It displays the returned `message` or `error`.
+If the printer accepts the file but fails to start, the card reports both
+outcomes with the filename. Check printer storage before retrying the upload.
+The separate `elegoo_printer.start_print` action takes an entry ID and a
+stored filename. Jupiter 2 ignores the CC2 tray and bed-leveling settings.
 
-### 4.14 `docs/research/elegoo-jupiter-2-connectivity.md`
-Updated with live-verification results: corrected the WS 8081 note (not vestigial —
-it pushes status), added firmware bug notes (print_start crash, /api/files missing,
-IsFahrenheit semantics, LightHandler not registered, single-client binding), added
-print history and file listing fallback details.
+### 4.4 Temporary storage and cleanup
 
----
+Home Assistant needs room for the whole selected file while the transfer
+runs. It holds the parts in temporary storage and sends them as a single
+logical file. It never writes the selected file to `/config/www`.
 
-## 5. Entity exposure for a Jupiter 2 (RESIN, ProtocolVersion.V1)
+| Situation | Cleanup behavior |
+| --- | --- |
+| Service receives the IDs | The handler uses `process_uploaded_file` for each part and closes the contexts in a `finally` block. Success, rejection, a failed start and cancellation all release temporary files. |
+| One ID is missing | The service collects and releases the remaining valid parts and refuses the incomplete transfer. |
+| A browser upload fails or Home Assistant rejects the service call before dispatch | The card attempts to delete every acknowledged part using `DELETE /api/file_upload`. |
+| The WebSocket disconnects after submission | The service may still be reading the files. The browser leaves cleanup to the service. |
+| The browser closes before submission or cleanup cannot reach Home Assistant | Unclaimed parts can remain until Home Assistant shuts down or restarts. |
+| The caller supplies `file_path` | The service reads the original in place and never deletes it. |
 
-Because the Jupiter 2 is registered as `RESIN` + `V1`, the existing entity gating
-(`sensor.py`, `binary_sensor.py`, `button.py`, `camera.py`, `image.py`) applies with
-**no per-entity changes**:
+## 5. Home Assistant entities and automation migration
 
-- **Sensors:** `PRINTER_STATUS_COMMON` + `PRINTER_ATTRIBUTES_COMMON` +
-  `PRINTER_STATUS_RESIN` + `PRINTER_ATTRIBUTES_RESIN` +
-  `PRINTER_STATUS_RESIN_VAT_HEATER` (added via `PRINTERS_WITH_VAT_HEATER`).
-  The vat-heater set provides resin temperature, target temperature, and heater
-  state — all populated from the live `/status` payload with C→F conversion.
-- **Binary sensors:** `PRINARY_ATTRIBUTES_BINARY_COMMON` +
-  `PRINTER_BINARY_STATUS_JUPITER_LIGHT` (chamber light, read-only, gated on
-  `transport_type == JUPITER_HTTP`).
-- **Camera:** `ElegooStreamCamera` (ffmpeg/RTSP) — reused with TCP transport
-  default for Jupiter 2 (configurable via `rtsp_transport` option in printer
-  settings); works because
-  `get_printer_video()` returns the RTSP URL and `set_printer_video_stream()` is a
-  no-op.
-- **Buttons / image:** follow the RESIN path.
-- **Print history:** exposed via the existing print-history sensor path (populated
-  from `/api/history` with base64 thumbnails).
+### 5.1 Print times
 
----
+The integration selects `PRINTER_STATUS_JUPITER` when the transport is
+`JUPITER_HTTP`. It retains the entity keys, names and icons for the three
+duration sensors. Other printers retain numeric duration states. Begin Time
+and End Time remain timestamps.
+
+| Entity | Integration key | Value source |
+| --- | --- | --- |
+| Current Print Time | `current_ticks` | `PrintInfo.CurrentTicks` |
+| Remaining Print Time | `ticks_remaining` | `PrintInfo.LeftTicks` |
+| Total Print Time | `total_ticks` | Elapsed plus remaining, when both are known |
+
+The display uses whole hours, minutes and seconds, omits zero components and
+keeps hours above 24. Missing or negative durations display as unknown and have
+no numeric duration attributes. A reported zero displays as `0 secs`.
+
+| Duration | Displayed state | `minutes` | `seconds` | `milliseconds` |
+| --- | --- | ---: | ---: | ---: |
+| 40 minutes | `40 mins` | 40 | 2,400 | 2,400,000 |
+| 100 minutes | `1 hr 40 mins` | 100 | 6,000 | 6,000,000 |
+| 1 hour, 1 minute and 1 second | `1 hr 1 min 1 sec` | ≈61.0167 | 3,661 | 3,661,000 |
+| 25 hours | `25 hrs` | 1,500 | 90,000 | 90,000,000 |
+
+**These three sensors now have text states.** The former numeric
+duration device class, state class and unit have been removed. Each numeric
+attribute represents the **entire duration** in that unit. For a threshold
+previously expressed in minutes, keep the same entity ID and threshold and
+add `attribute: minutes`. Replace the example entity ID with your existing ID.
+
+```yaml
+triggers:
+  - trigger: numeric_state
+    entity_id: sensor.jupiter_2_remaining_print_time
+    attribute: minutes
+    below: 10
+```
+
+Templates can read `state_attr('sensor.jupiter_2_remaining_print_time', 'seconds')`.
+Check for a missing value before doing arithmetic. Graphs and statistics that
+require a numeric sensor state can no longer use these text states directly.
+
+### 5.2 Status, controls and camera
+
+| Entity or capability | Behavior |
+| --- | --- |
+| Status and progress | Machine and print state, filename, current and total layers, remaining layers, percentage complete and shared diagnostics |
+| Resin and heater | Vat Temp, Target Vat Temp, Vat Heating, UV LED Temp and release film readings |
+| Chamber Light | Read-only `chamber_light` binary sensor with the `mdi:lamp` icon. Removing `BinarySensorDeviceClass.LIGHT` changes “Light detected” and “No light” to **On** and **Off** while preserving the entity ID and Boolean state. |
+| Pause Print | Available when machine status is printing |
+| Resume Print | Available when print status is paused |
+| Stop Print | Available when machine status is printing or print status is paused |
+| Camera | Standard resin camera entity using FFmpeg. Setup chooses the initial enabled state. |
+| History and thumbnails | The client caches historical tasks and their embedded thumbnails. The V1 image platform skips cover images and the current thumbnail method returns `None`. There is no separate Jupiter 2 print-history sensor. |
+| Printer files | Listing and deletion exist as client methods. The CC2 file selector and cleanup service do not apply to this printer. |
+
+The dedicated Jupiter 2 button set excludes FDM controls. Upload and start are
+service actions. Button availability only indicates that the printer reported a
+matching state. It does not verify firmware support for the command.
 
 ## 6. Validation
 
-Command (from the repo root; `python` is not on PATH, `uv` drives the `.venv`):
+### 6.1 Physical Jupiter 2, firmware 01.00.02.25
 
+These are the recorded hardware results from 25 December 2026. The later
+browser upload and sensor changes were checked separately.
+
+| Check | Observed result |
+| --- | --- |
+| Discovery and session | `/info` returned identity, firmware, camera and binding data. Login returned a key and logout released the binding. |
+| Polling | `/status` responded without an API key. Machine and print state mapped correctly for the observed responses. |
+| Temperature and heater | API values were 29 °C actual, 30 °C target and `TankHeater=1`. The screen showed 84 °F for the actual temperature. |
+| Light | `/status` exposed the lamp state. No usable local control route was identified. |
+| Camera | Captured a 92 KB JPEG from the H.264 1280 × 720 stream at 30 fps. The camera also worked while idle. |
+| Storage and listing | `/api/space` returned about 5.2 GB free. The port 80 listing showed the three original files and the subsequent upload. |
+| Upload | A 27 MB file reached the printer in six chunks. The printer confirmed completion and listed the file. |
+| History | 33 entries with 116 × 116 JPEG thumbnails |
+| Print start | HTTP server crashed twice and required reboot. |
+| Pause, resume, stop and delete | No live result. Pause, resume and stop were not exercised after the crash. File deletion was intentionally left untested. |
+
+### 6.2 Dashboard, browser and transfer checks
+
+| Environment | Evidence |
+| --- | --- |
+| Live Home Assistant dashboard | The earlier `1.0.0` resource was served, but an existing tab reported a missing custom element. A fresh dashboard tab loaded the element and rendered a manual-card preview with the correct config entry ID. |
+| Isolated Chrome with mock Home Assistant calls | **11 checks passed** on the `1.1.0` card, including file selection across state updates, empty-file rejection, renaming, optional start, error feedback, part ordering and cleanup before service dispatch. |
+| Local HTTP transfer | The real Home Assistant file upload handler received **100 MiB + 7 bytes** in three parts. A simulated printer received twenty 5 MiB chunks and a final seven bytes. The whole-file checksum matched and **zero temporary files remained**. |
+| Local entity check | With the previous suggested unit of minutes still saved, elapsed 2,400 seconds and remaining 6,000 seconds displayed as `40 mins`, `1 hr 40 mins` and `2 hrs 20 mins` total. The remaining `minutes` attribute was 100. |
+
+The browser and local HTTP checks were separate development checks outside
+pytest. They did not send the large file to a physical printer or start a real
+job. The full `1.1.0` browser-to-printer transfer still needs hardware validation.
+
+### 6.3 Automated tests
+
+The project pins Home Assistant 2025.4.0. The working tree was checked with
+Python 3.13.18 using the following commands from the repository root.
+
+```bash
+make format
+make lint
+make test
 ```
-cd /home/rolando/Local-Elegoo-REA/elegoo-homeassistant
-VIRTUAL_ENV=.venv uv run ruff format .
-VIRTUAL_ENV=.venv uv run ruff check .
-VIRTUAL_ENV=.venv uv run pytest
-```
 
-Result at the time of this report:
-- `ruff format`: 158 files, no outstanding changes.
-- `ruff check`: All checks passed.
-- `pytest`: **1253 passed** (1246 pre-existing + 60 new Jupiter 2 tests),
-  12 warnings, no regressions.
+Formatting and lint passed. The full suite reported **1,298 passed, 12 warnings**
+and no failures. The **105 Jupiter 2 tests** below are included in that total.
 
-### Live verification (192.168.49.99, fw 01.00.02.25)
+| Module in `jupiter2/tests/` | Tests | Scope |
+| --- | ---: | --- |
+| `test_status_mapping.py` | 55 | Status codes, layers, temperatures, film counters, light labels, duration text, attributes and unchanged behavior for other printers |
+| `test_client.py` | 12 | Login, disconnect, polling, request bodies and session loss |
+| `test_discovery.py` | 7 | Directed discovery, missing camera, unreachable host, invalid responses and list conversion |
+| `test_upload.py` | 8 | Single and multiple chunks, headers, empty or missing files, failed completion, HTTP errors and abort |
+| `test_upload_service.py` | 16 | File selection, source validation, byte order, checksum, cleanup on success, rejection and cancellation, optional print start and preserved host files |
+| `test_ws_bridge.py` | 7 | Resource registration, version updates, YAML mode, manifest dependencies, transport detection and removal with one or multiple entries |
 
-| Feature | Result |
-|---------|--------|
-| Discovery (`GET /info`) | ✅ Name, model, id, IP, firmware, camera, binder all correct |
-| Login (`GET /login`) | ✅ `code:200` + `api_key` extracted |
-| Status polling (`GET /status`) | ✅ Works **without** auth; machine + print status mapped correctly |
-| Temperature | ✅ 29°C → 84.2°F (matches screen); `IsFahrenheit` flag respected |
-| Vat heater sensors | ✅ `temp_of_tank=29.0`, `temp_target_tank=30.0`, `heat_status=1` |
-| Camera (RTSP) | ✅ H.264 1280×720@30; frame captured (92 KB JPEG) |
-| Free space (`GET /api/space`) | ✅ ~5.2 GB |
-| File list (port 80 fallback) | ✅ 3 existing files + 1 uploaded, correct sizes |
-| Print history (`GET /api/history`) | ✅ 33 entries with thumbnails (116×116 JPEG) |
-| File upload (27 MB, 6 chunks) | ✅ MD5 + chunked multipart + "Upload complete" confirmed |
-| Print start (`POST /api/print/start`) | ❌ **Crashes the HTTP server** (firmware bug) |
-| Print pause/resume/stop | ⚠️ Untested (server down after print_start crash) |
-| File delete (`POST /api/delete`) | ⚠️ Not tested live (would delete a file) |
-| Light control | ❌ No local endpoint (cloud-only) |
-| Light status | ✅ Read-only binary sensor (`Light` field in `/status`) |
-| Logout (`POST /logout`) | ✅ Releases binding (`binder: none`) |
+## 7. Known limitations and remaining verification
 
----
-
-## 7. Known limitations / future work
-
-1. **Print start / pause / stop crash the HTTP server** on firmware 01.00.02.25
-   (verified twice — the server disconnects and requires a reboot). Use the
-   printer's touchscreen to start prints; the API is reliable for status, camera,
-   upload, history, and file listing only. This may be fixed in a future firmware
-   update. **Worth reporting to Elegoo.**
-
-2. **No light *control* via local network** — the on-device `ds_gui` has an
-   `http::LightHandler` and a cloud (Agora RTM / MQTT) light path, but **no local
-   HTTP light endpoint is registered on fw 01.00.02.25**. The chamber LED is
-   controlled via the touchscreen or the Elegoo cloud. The LED *state* is exposed
-   as a read-only binary sensor ("Chamber Light") via the `Light` field in
-   `/status`. (The LED sysfs path is
-   `/sys/devices/platform/ds_ambient_led/leds/ds-ambi-led/brightness` if a firmware
-   update exposes control, or via SSH on port 22.)
-
-3. **Single-client binding** — only one authenticated client at a time; if Lychee /
-   SatelLite / the Matrix app holds the session, the integration's control features
-   (print, upload, camera URL, history, delete) will be unavailable until that client
-   logs out or the printer is power-cycled. Read-only status (`/info`, `/status`)
-   still works without auth. The binding persists after the app closes (no timeout
-   observed).
-
-4. **Camera transport (TCP/UDP)** — TCP is the default for Jupiter 2 (verified zero
-   packet loss cross-subnet; UDP drops ~13 packets per 10-frame sample). UDP is
-   available as an option for same-subnet / lower-latency setups. The standard HA
-   camera entity (ffmpeg RTSP→MJPEG) is the only camera path; a custom WebCodecs
-   Lovelace card was prototyped but removed in favour of the simpler TCP approach.
-
-5. **No broadcast discovery** — the Jupiter 2 has no known UDP/mDNS discovery; the
-   user must enter the printer's IP manually (as with the slicers).
-
-6. **WebSocket status push (port 8081) unused** — the integration polls `/status`;
-   consuming the push channel (`ws://<ip>:8081/state/updates?api_key=...`) would
-   reduce latency but is not required for correctness.
-
-7. **`/api/files` unsupported on this firmware** — file listing degrades to the port
-   80 BusyBox directory listing. The `jupiter2_upload` service works (files uploaded
-   to `/video/` are visible on port 80).
-
-8. **Wi-Fi only; no USB or Ethernet.**
-
----
+- **Printer control.** Keep automatic start disabled on 01.00.02.25. Confirm
+  the firmware version and test each control separately before marking it
+  supported. A successful upload alone gives no evidence about print start.
+- **Storage.** The file picker suggests `.goo` and `.ctb`. The live transfer
+  evidence covers `.goo`. Printer acceptance of other formats requires
+  separate verification. Interrupted staging can leave unclaimed parts on
+  Home Assistant as described in section 4.4.
+- **Session and camera.** A competing client can block login and camera
+  activation. The current implementation polls HTTP. The observed WebSocket
+  endpoint `ws://<printer-ip>:8081/state/updates?api_key=…` remains a possible
+  way to reduce status latency.
+- **Hardware follow-up.** Verify the current upload card with a large sliced
+  file on a physical printer, confirm that only one file appears, and check
+  temporary storage afterward. Validate file deletion only with a disposable
+  test file. No local chamber light control was established.
 
 ## 8. File manifest
 
-**New (12):**
-```
-custom_components/elegoo_printer/jupiter2/__init__.py
-custom_components/elegoo_printer/jupiter2/client.py
-custom_components/elegoo_printer/jupiter2/const.py
-custom_components/elegoo_printer/jupiter2/discovery.py
-custom_components/elegoo_printer/jupiter2/models.py
-custom_components/elegoo_printer/jupiter2/types.py
-custom_components/elegoo_printer/jupiter2/upload.py
-custom_components/elegoo_printer/jupiter2/tests/__init__.py
-custom_components/elegoo_printer/jupiter2/tests/test_client.py
-custom_components/elegoo_printer/jupiter2/tests/test_discovery.py
-custom_components/elegoo_printer/jupiter2/tests/test_status_mapping.py
-custom_components/elegoo_printer/jupiter2/tests/test_upload.py
-```
+Paths in the first two tables are relative to
+[`custom_components/elegoo_printer/`](../../custom_components/elegoo_printer/).
 
-**Modified (14):**
-```
-custom_components/elegoo_printer/api.py
-custom_components/elegoo_printer/config_flow.py
-custom_components/elegoo_printer/__init__.py
-custom_components/elegoo_printer/entity.py
-custom_components/elegoo_printer/definitions.py
-custom_components/elegoo_printer/binary_sensor.py
-custom_components/elegoo_printer/sdcp/models/enums.py
-custom_components/elegoo_printer/sdcp/models/printer.py
-custom_components/elegoo_printer/sdcp/models/status.py
-custom_components/elegoo_printer/services.yaml
-custom_components/elegoo_printer/translations/en.json
-custom_components/elegoo_printer/translations/*.json   (18 other locales)
-pyproject.toml
-README.md
-```
+### 8.1 Jupiter 2 package
 
-**Documentation (updated):**
-```
-docs/research/elegoo-jupiter-2-connectivity.md
-REPORT-jupiter2-support.md (this file)
-```
+| Files under [`jupiter2/`](../../custom_components/elegoo_printer/jupiter2/) | Responsibility |
+| --- | --- |
+| `__init__.py`, `const.py`, `types.py` | Package exports, endpoints, timeouts, card URL and version, protocol payload types |
+| `discovery.py`, `client.py`, `models.py` | Directed discovery, authenticated session, status polling, controls and mapping |
+| `upload.py` | Whole-file checksum, part reads and chunked transfer |
+| `ws_bridge.py`, `static/jupiter2-upload-card.js` | Static serving, Lovelace registration and browser file picker |
+| `tests/__init__.py` and the six modules in section 6.3 | Automated Jupiter 2 coverage |
+
+### 8.2 Shared integration files
+
+| Files | Change |
+| --- | --- |
+| `__init__.py`, `services.yaml`, `tests/test_services.py` | Card lifecycle, service registration, file selector, host path support and start handling |
+| `manifest.json` | Load HTTP and Lovelace dependencies before card registration |
+| `api.py`, `config_flow.py`, `const.py`, `entity.py` | Client selection, connection checks, IP and RTSP options, device URL |
+| `sdcp/models/enums.py`, `sdcp/models/printer.py`, `sdcp/models/status.py` | HTTP transport, resin classification, vat heater capability and light state |
+| `definitions.py`, `sensor.py`, `binary_sensor.py`, `button.py` | Print durations, numeric attributes, light status and dedicated controls |
+| `camera.py` | FFmpeg RTSP transport selection |
+| `translations/*.json` | Jupiter 2 setup and options keys across 19 locales |
+
+### 8.3 Project files and supporting material
+
+- [`pyproject.toml`](../../pyproject.toml) includes lint settings for the Jupiter 2 tests.
+- [README](../../README.md) covers integration setup and uploading from a computer.
+- [Connectivity research](../research/elegoo-jupiter-2-connectivity.md) records
+  protocol findings and earlier hypotheses.
