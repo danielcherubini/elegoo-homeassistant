@@ -120,33 +120,34 @@ class JupiterStatusMapper:
             current_status, ElegooMachineStatus.IDLE
         )
 
-        # Temperatures: the API returns raw Celsius regardless of the
-        # IsFahrenheit flag (that flag is the screen's display preference,
-        # not the wire unit — verified live: TempOfResin=29 + IsFahrenheit=1,
-        # screen shows ~84°F). Convert to Fahrenheit when the user prefers
-        # Fahrenheit, matching the screen's unit.
-        is_fahrenheit = int(printer.get("IsFahrenheit", 0))
+        # Temperatures: the API returns temps in the printer's configured
+        # display unit. IsFahrenheit=1 means the values are Fahrenheit;
+        # convert to Celsius so HA can re-convert to the user's locale
+        # without double-converting.
         tank_heater = printer.get("TankHeater")
         if tank_heater is not None:
             result.heat_status = int(tank_heater)
 
-        def _to_display(value: float) -> float:
-            if is_fahrenheit:
-                return value * 9.0 / 5.0 + 32.0
-            return value
+        is_fahrenheit = bool(int(printer.get("IsFahrenheit", 0)))
+
+        def _to_celsius(value: float) -> float:
+            return (value - 32.0) * 5.0 / 9.0 if is_fahrenheit else value
 
         temp_resin = printer.get("TempOfResin")
         if isinstance(temp_resin, (int, float)):
-            result.temp_of_tank = _to_display(float(temp_resin))
+            result.temp_of_tank = _to_celsius(float(temp_resin))
         temp_target = printer.get("TempOfResinTarget")
         if isinstance(temp_target, (int, float)):
-            result.temp_target_tank = _to_display(float(temp_target))
+            result.temp_target_tank = _to_celsius(float(temp_target))
         temp_uvled = printer.get("TempOfUVLED")
         if isinstance(temp_uvled, (int, float)):
-            result.temp_of_uvled = _to_display(float(temp_uvled))
+            result.temp_of_uvled = _to_celsius(float(temp_uvled))
 
         # Chamber light (read-only; no local control endpoint on this firmware)
         result.light = int(printer.get("Light", 0))
+
+        # Release film (FEP) usage count from /status
+        result.release_film = int(printer.get("ReleaseFilm", 0))
 
         result.print_info = cls._map_print_info(printer, printer_type)
 
@@ -225,6 +226,7 @@ class JupiterStatusMapper:
         cls,
         info: dict[str, Any],
         printer: Any,
+        free_space: int | None = None,
     ) -> PrinterAttributes:
         """
         Map the /info payload to a PrinterAttributes (identity fields).
@@ -232,6 +234,7 @@ class JupiterStatusMapper:
         Arguments:
             info: The parsed GET /info response.
             printer: The Printer instance being updated (source of fallbacks).
+            free_space: Available storage in bytes (from GET /api/space).
 
         Returns:
             A PrinterAttributes object.
@@ -243,6 +246,7 @@ class JupiterStatusMapper:
         firmware = str(
             info.get("firmware") or (printer.firmware if printer else "") or ""
         )
+        fep_count = int(info.get("FEPcount", 0))
 
         attrs_dict = {
             "Attributes": {
@@ -255,6 +259,8 @@ class JupiterStatusMapper:
                 "MainboardID": mainboard_id,
                 "SDCPStatus": 1,  # We are talking to it; that is connected.
                 "CameraStatus": 1 if info.get("camera") else 0,
+                # Release film (FEP) — FEPcount is the total uses so far.
+                "ReleaseFilmMax": fep_count,
                 # The Jupiter 2 RTSP server (v4l2rtspserver) accepts one
                 # concurrent stream. Setting max=1 / connected=0 keeps the
                 # camera layer's _is_over_capacity() check from always
@@ -262,6 +268,8 @@ class JupiterStatusMapper:
                 # PrinterAttributes field names exactly.
                 "MaximumVideoStreamAllowed": 1,
                 "NumberOfVideoStreamConnected": 0,
+                # Remaining storage (bytes from GET /api/space)
+                "RemainingMemory": free_space if free_space is not None else 0,
             }
         }
         return PrinterAttributes(attrs_dict)

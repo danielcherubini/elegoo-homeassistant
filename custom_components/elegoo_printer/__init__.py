@@ -71,6 +71,7 @@ from .gcode.store import PrintJobStore
 from .jupiter2.client import Jupiter2Client
 from .jupiter2.const import JUPITER_HTTP_PORT
 from .jupiter2.upload import upload_file as jupiter2_upload_file
+from .jupiter2.ws_bridge import setup_ws_bridge, teardown_ws_bridge
 from .sdcp.exceptions import (
     PRINT_TRANSPORT_ERRORS,
     ElegooPrinterConnectionError,
@@ -1723,6 +1724,10 @@ async def async_setup_entry(
         coordinator=coordinator,
     )
 
+    # Serve the Jupiter 2 upload card (if applicable)
+    if isinstance(client, Jupiter2Client):
+        setup_ws_bridge(hass, entry)
+
     # https://developers.home-assistant.io/docs/integration_fetching_data#coordinated-single-api-poll-for-data-for-all-entities
     # The entry tolerates a powered-off printer and the api deliberately came up
     # offline (#171). The first refresh cannot be used here: it raises
@@ -1781,6 +1786,10 @@ async def async_unload_entry(
             await asyncio.shield(client.elegoo_disconnect())
         except (asyncio.CancelledError, ClientError, OSError, RuntimeError) as e:
             LOGGER.warning("Error disconnecting client: %s", e, exc_info=True)
+
+        # Teardown the Jupiter 2 upload card (if applicable)
+        if isinstance(client, Jupiter2Client):
+            teardown_ws_bridge(hass, entry)
 
         # Two different debts are settled here, and conflating them was a bug
         # (#171 review):

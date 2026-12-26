@@ -1761,6 +1761,41 @@ PRINTER_FDM_BUTTONS_V3_ONLY: tuple[ElegooPrinterButtonEntityDescription, ...] = 
     ),
 )
 
+# Jupiter 2 (Elegoo5 HTTP) — resin printer. The client exposes the same
+# print_pause / print_resume / print_stop methods as the SDCP/CC2 clients,
+# so the shared action functions work as-is. Upload is a service, not a
+# button (it needs a local file path the user must supply).
+PRINTER_JUPITER2_BUTTONS: tuple[ElegooPrinterButtonEntityDescription, ...] = (
+    ElegooPrinterButtonEntityDescription(
+        key="pause_print",
+        name="Pause Print",
+        action_fn=_pause_print_action,
+        icon="mdi:pause",
+        available_fn=lambda client: (
+            client.printer_data.status.current_status == ElegooMachineStatus.PRINTING
+        ),
+    ),
+    ElegooPrinterButtonEntityDescription(
+        key="resume_print",
+        name="Resume Print",
+        action_fn=_resume_print_action,
+        icon="mdi:play",
+        available_fn=lambda client: (
+            client.printer_data.status.print_info.status == ElegooPrintStatus.PAUSED
+        ),
+    ),
+    ElegooPrinterButtonEntityDescription(
+        key="stop_print",
+        name="Stop Print",
+        action_fn=_stop_print_action,
+        icon="mdi:stop",
+        available_fn=lambda client: (
+            client.printer_data.status.current_status == ElegooMachineStatus.PRINTING
+            or client.printer_data.status.print_info.status == ElegooPrintStatus.PAUSED
+        ),
+    ),
+)
+
 FANS: tuple[ElegooPrinterFanEntityDescription, ...] = (
     ElegooPrinterFanEntityDescription(
         key="model_fan",

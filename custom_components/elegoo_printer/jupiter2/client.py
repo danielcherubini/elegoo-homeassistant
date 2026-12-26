@@ -395,11 +395,19 @@ class Jupiter2Client:
         self._status = status
         self._note_success()
 
+        # Fetch free space (auth required) — best effort, None on failure.
+        try:
+            space_body = await self._request("GET", JUPITER_ROUTE_SPACE, auth=True)
+            space = space_body.get("space")
+            free_space = int(space) if isinstance(space, (int, float)) else None
+        except (ElegooPrinterConnectionError, ElegooPrinterNotConnectedError):
+            free_space = None
+
         self.printer_data.status = JupiterStatusMapper.map_status(
             info, status, self.printer.printer_type
         )
         self.printer_data.attributes = JupiterStatusMapper.map_attributes(
-            info, self.printer
+            info, self.printer, free_space=free_space
         )
         self.printer_data.printer = self.printer
 

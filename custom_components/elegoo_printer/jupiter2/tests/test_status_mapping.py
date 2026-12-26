@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from custom_components.elegoo_printer.jupiter2.models import (
     JUPITER5_CURRENT_COPY_FILE,
     JUPITER5_CURRENT_DEVICE_SELF_CHECK,
@@ -32,9 +34,12 @@ from custom_components.elegoo_printer.sdcp.models.enums import (
 )
 
 
-def _make_status_info(current_status: int) -> dict:
+def _make_status_info(current_status: int, *, fep_count: int | None = None) -> dict:
     """Build a minimal /info response."""
-    return {"success": True, "id": "test-id", "name": "Test Jupiter 2"}
+    info: dict = {"success": True, "id": "test-id", "name": "Test Jupiter 2"}
+    if fep_count is not None:
+        info["FEPcount"] = fep_count
+    return info
 
 
 def _make_status_resp(status_block: dict) -> dict:
@@ -247,10 +252,10 @@ class TestPrintInfoFields:
 
 
 class TestTemperatureMapping:
-    """Test temperature mapping with unit conversion."""
+    """Test temperature mapping (always Celsius — HA handles unit conversion)."""
 
     def test_celsius_passthrough(self):
-        """IsFahrenheit=0 → temps passed through as Celsius."""
+        """API temps are raw Celsius → passed through unchanged."""
         info = _make_status_info(0)
         status = _make_status_resp(
             {
@@ -258,7 +263,6 @@ class TestTemperatureMapping:
                 "TempOfResin": 29,
                 "TempOfResinTarget": 30,
                 "TempOfUVLED": 29,
-                "IsFahrenheit": 0,
                 "TankHeater": 1,
             }
         )
@@ -268,43 +272,29 @@ class TestTemperatureMapping:
         assert result.temp_of_uvled == 29.0
         assert result.heat_status == 1
 
-    def test_celsius_to_fahrenheit(self):
-        """IsFahrenheit=1 → raw Celsius temps converted to °F for display."""
+    def test_fahrenheit_to_celsius(self):
+        """IsFahrenheit=1 → API temps are Fahrenheit → converted to Celsius."""
         info = _make_status_info(0)
         status = _make_status_resp(
             {
                 "CurrentStatus": JUPITER5_CURRENT_IDLE,
-                # API always sends Celsius; flag means user prefers °F
-                "TempOfResin": 29,
-                "TempOfResinTarget": 30,
-                "TempOfUVLED": 29,
+                "TempOfResin": 84.2,
+                "TempOfResinTarget": 86.0,
+                "TempOfUVLED": 84.2,
                 "IsFahrenheit": 1,
                 "TankHeater": 1,
             }
         )
         result = JupiterStatusMapper.map_status(info, status)
-        # 29°C * 9/5 + 32 = 84.2°F
-        assert result.temp_of_tank == 84.2
-        # 30°C * 9/5 + 32 = 86.0°F
-        assert result.temp_target_tank == 86.0
-        # 29°C * 9/5 + 32 = 84.2°F
-        assert result.temp_of_uvled == 84.2
+        assert result.temp_of_tank == pytest.approx(29.0, abs=0.1)
+        assert result.temp_target_tank == pytest.approx(30.0, abs=0.1)
+        assert result.temp_of_uvled == pytest.approx(29.0, abs=0.1)
         assert result.heat_status == 1
 
     def test_no_temps(self):
         """Missing temp fields → defaults stand (0)."""
         info = _make_status_info(0)
         status = _make_status_resp({"CurrentStatus": JUPITER5_CURRENT_IDLE})
-        result = JupiterStatusMapper.map_status(info, status)
-        assert result.temp_of_tank == 0.0
-        assert result.temp_target_tank == 0.0
-
-    def test_fahrenheit_no_temps(self):
-        """IsFahrenheit=1 but no temp values → no conversion, no crash."""
-        info = _make_status_info(0)
-        status = _make_status_resp(
-            {"CurrentStatus": JUPITER5_CURRENT_IDLE, "IsFahrenheit": 1}
-        )
         result = JupiterStatusMapper.map_status(info, status)
         assert result.temp_of_tank == 0.0
         assert result.temp_target_tank == 0.0
@@ -333,3 +323,55 @@ class TestLightStatusMapping:
         status = _make_status_resp({"CurrentStatus": JUPITER5_CURRENT_IDLE})
         result = JupiterStatusMapper.map_status(info, status)
         assert result.light == 0
+
+
+class TestReleaseFilmMapping:
+    """Test the release film (FEP) usage mapping."""
+
+    def test_release_film_from_status(self):
+        """ReleaseFilm in /status → status.release_film."""
+        info = _make_status_info(0)
+        status = _make_status_resp(
+            {"CurrentStatus": JUPITER5_CURRENT_IDLE, "ReleaseFilm": 22955}
+        )
+        result = JupiterStatusMapper.map_status(info, status)
+        assert result.release_film == 22955
+
+    def test_release_film_missing(self):
+        """No ReleaseFilm field → default 0."""
+        info = _make_status_info(0)
+        status = _make_status_resp({"CurrentStatus": JUPITER5_CURRENT_IDLE})
+        result = JupiterStatusMapper.map_status(info, status)
+        assert result.release_film == 0
+
+
+class TestAttributesMapping:
+    """Test the PrinterAttributes mapping (FEP max, free space)."""
+
+    def test_fep_count_to_release_film_max(self):
+        """FEPcount in /info → attributes.release_film_max."""
+        info = _make_status_info(0, fep_count=50000)
+        status = _make_status_resp({"CurrentStatus": JUPITER5_CURRENT_IDLE})
+        result = JupiterStatusMapper.map_attributes(info, None)
+        assert result.release_film_max == 50000
+
+    def test_fep_count_missing(self):
+        """No FEPcount → release_film_max defaults to 0."""
+        info = _make_status_info(0)
+        status = _make_status_resp({"CurrentStatus": JUPITER5_CURRENT_IDLE})
+        result = JupiterStatusMapper.map_attributes(info, None)
+        assert result.release_film_max == 0
+
+    def test_free_space_to_remaining_memory(self):
+        """free_space param → attributes.remaining_memory."""
+        info = _make_status_info(0)
+        status = _make_status_resp({"CurrentStatus": JUPITER5_CURRENT_IDLE})
+        result = JupiterStatusMapper.map_attributes(info, None, free_space=5210000000)
+        assert result.remaining_memory == 5210000000
+
+    def test_free_space_none(self):
+        """free_space=None → remaining_memory defaults to 0."""
+        info = _make_status_info(0)
+        status = _make_status_resp({"CurrentStatus": JUPITER5_CURRENT_IDLE})
+        result = JupiterStatusMapper.map_attributes(info, None, free_space=None)
+        assert result.remaining_memory == 0

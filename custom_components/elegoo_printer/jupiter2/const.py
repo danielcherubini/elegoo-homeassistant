@@ -48,3 +48,6 @@ JUPITER_MAX_CONSECUTIVE_FAILURES = 3
 # The model string registered for a Jupiter 2. "jupiter" must stay in
 # PrinterType.from_model's resin keywords so the model resolves to RESIN.
 JUPITER2_MODEL = "Jupiter 2"
+
+# Static card path (served by the integration)
+JUPITER_UPLOAD_CARD_PATH = "/local/jupiter2-upload-card.js"
