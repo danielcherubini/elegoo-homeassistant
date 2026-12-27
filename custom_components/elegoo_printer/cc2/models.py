@@ -346,7 +346,7 @@ class CC2StatusMapper:
                 "MainboardIP": cc2_data.get("ip", ""),
                 "MainboardID": cc2_data.get("sn", ""),
                 "NumberOfVideoStreamConnected": cc2_data.get("video_connections", 0),
-                "MaximumVideoStreamAllowed": cc2_data.get("max_video_connections", 1),
+                "MaximumVideoStreamAllowed": cc2_data.get("max_video_connections", 0),
                 "NetworkStatus": cc2_data.get("network_type", ""),
                 "MainboardMAC": cc2_data.get("mac", ""),
                 "UsbDiskStatus": 1 if cc2_data.get("usb_connected") else 0,
