@@ -134,7 +134,11 @@ def _field_marker(schema: vol.Schema) -> vol.Marker:
 
 def _field_selector() -> Any:
     """Return the rendered field's own selector, from the WebSocket form."""
-    schema = vol.Schema(ElegooOptionsFlowHandler._websocket_options_schema(is_fdm=True))
+    schema = vol.Schema(
+        ElegooOptionsFlowHandler._websocket_options_schema(
+            is_fdm=True, printer_download=False
+        )
+    )
     return schema.schema[_field_marker(schema)]
 
 

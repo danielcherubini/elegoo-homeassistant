@@ -210,7 +210,9 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             msg = "Printer not connected, cannot fetch data."
             raise ElegooPrinterNotConnectedError(msg)
 
-    async def _async_update_data(self) -> Any:  # noqa: PLR0915  # the three failure branches (#470) each cost statements
+    async def _async_update_data(
+        self,
+    ) -> Any:  # the three failure branches (#470) each cost statements
         """
         Asynchronously fetches and updates the latest attributes and status from the Elegoo printer.
 

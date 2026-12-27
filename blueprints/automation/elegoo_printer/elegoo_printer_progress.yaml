@@ -76,7 +76,8 @@ blueprint:
       selector:
         boolean:
 
-mode: single
+mode: queued
+max: 10
 max_exceeded: silent
 
 variables:
