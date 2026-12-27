@@ -317,7 +317,7 @@ class TestVideoLifecycleMixin:
         ],
     )
     def test_capacity_requires_known_positive_limit(
-        self, connected: int, limit: int | None, expected: bool
+        self, connected: int, limit: int | None, *, expected: bool
     ) -> None:
         """Unknown capacity must not block video; known limits still apply."""
         client, _ = _make_client(connected_streams=connected)
@@ -346,7 +346,7 @@ class TestVideoLifecycleMixin:
         ],
     )
     def test_cc2_mapped_capacity(
-        self, payload: dict[str, int | None], limit: int | None, expected: bool
+        self, payload: dict[str, int | None], limit: int | None, *, expected: bool
     ) -> None:
         """Only an advertised positive CC2 stream limit may block video."""
         client, _ = _make_client()
