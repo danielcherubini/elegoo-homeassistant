@@ -67,7 +67,7 @@ Older networked models typically use MQTT. These are supported in **Beta**, mean
 
 * **Saturn Range** (e.g., Saturn 2, 3 Ultra)
 * **Mars Range** (e.g., Mars 3, 4 Ultra)
-* **Jupiter and Jupiter SE** (the original 6K models — this does **not** cover the [Jupiter 2](#-not-supported-yet), which is a different machine)
+* **Jupiter and Jupiter SE** (the original 6K models; the Jupiter 2 is a different machine — see [Jupiter 2](#-jupiter-2-elegoo5-http))
 
 **Known Limitations for MQTT:**
 * `Begin Time`, `End Time`, and `Cover Image` sensors will show "Unknown."
@@ -96,28 +96,58 @@ CC2 printers **MUST** be configured for LAN-Only mode:
 - For containerized Home Assistant (Docker/Kubernetes): Use host networking or proper network bridging
 - Port 1883 (MQTT) must be accessible between HA and printer
 
-**Optional GCode capture proxy:** 
+**Per-slot filament data (A1–A4):**
 
 The printers report only a total filament usage value over their normal
 telemetry (MQTT for CC2, SDCP for CC1) — the per-slot breakdown (how
 much each Canvas spool contributed) exists only inside the G-code file.
-The printer can serve that file back over the network (the Centauri
-Carbon 2's `GET /download` answers on recent firmware), but nothing in
-this integration fetches it yet, so the reliable way to get per-slot
-data for a print remains capturing the file as it is uploaded.
+Both printers serve that file back over the network, so when a print
+ends the integration reads its G-code from the printer and parses the
+per-slot usage out of it. On the Centauri Carbon 2 that means the whole
+file (the printer does not support partial downloads), straight from the
+printer even when a forward proxy is set; on the Centauri Carbon only the
+first 4 KB and the last 512 KB, or the whole file for a print that stopped
+early, to work out what it used up to the stop. The printers refuse to
+send a file while printing, so the read waits for the print to end; it
+takes about a second, and the sensors keep the data until the next
+print starts.
 
-The [elegoo-printer-proxy](https://github.com/lantern-eight/elegoo-printer-proxy)
-sits between ElegooSlicer and the printer, transparently capturing
-every G-code file at upload time and parsing out per-slot filament
-data. It supports both the CC2 and the CC1 (Centauri Carbon). Configure
-the proxy URL in the integration options
-(Settings → Integrations → Elegoo → Configure).
-
-With the proxy configured, additional sensors are created: per-slot
-A1–A4 grams, volume, length, and color, plus total filament cost
-and change count when the slicer provides them. See
+This is on by default and creates the per-slot sensors: A1–A4 grams,
+volume and length, plus total filament cost and change count when the
+slicer provides them. With a Canvas, the A1–A4 names come from the
+G-code too. A print that stops early (cancelled, or stopped by an error)
+is replayed up to the last layer it reached, so its sensors show an
+estimate of what it used rather than the whole plan. The A1–A4 grams
+sensors name the print the data belongs to in their `task_id`,
+`filename`, `print_result` and `usage` attributes, so an automation can
+deduct each print once. A1–A4 follow the G-code's filament order (the
+printers do not report which tray each filament came from), so each grams
+sensor also names its filament in a `filament_name` attribute. See
 [SPOOLMAN.md](SPOOLMAN.md) for automations that push this data to
-Spoolman for spool weight tracking.
+Spoolman for spool weight tracking. To turn it off, untick
+**Download G-code from the printer** in the printer's options
+(Settings → Devices & services → Elegoo → Configure).
+
+The print being followed and its data survive a Home Assistant restart:
+the sensors keep the last print's data, and a print that ends while Home
+Assistant is down is read once it is back, with how the print ended taken
+from the printer's print history. For a print that stopped early while
+Home Assistant was down, the Centauri Carbon's history gives the layer it
+stopped at; the Centauri Carbon 2's does not, so its estimate goes up to
+the last layer Home Assistant saw.
+
+Verified on stock firmware (Centauri Carbon 2 02.01.01.07 and
+02.01.01.13, Centauri Carbon V1.4.49). Not covered: a print started from
+a USB drive, and a print that both starts and ends while Home Assistant
+is down. Their per-slot sensors stay empty.
+
+**Optional GCode capture proxy:** the
+[elegoo-printer-proxy](https://github.com/lantern-eight/elegoo-printer-proxy)
+sits between ElegooSlicer and the printer, capturing every G-code file
+at upload time and parsing out the same per-slot data. It is still
+supported for the CC2 and the CC1: set the **GCode proxy URL** in the
+printer's options and the proxy becomes that printer's only source,
+exactly as before. The printer download is then not used.
 
 **Optional: connect a Centauri Carbon 2 *through* the proxy:** the capture
 option above only borrows the proxy's parsed G-code data — Home Assistant
@@ -159,34 +189,74 @@ A few things to expect:
 
 See [CC2 Protocol Documentation](docs/CC2_PROTOCOL.md) for technical details.
 
-### ❌ Not supported (yet)
+### 🆕 Jupiter 2 (Elegoo5 HTTP)
 
-**Elegoo Jupiter 2.** This integration cannot connect to the Jupiter 2, and
-earlier versions of this page listed the "Jupiter Range" as supported, which
-wrongly implied it was. That entry now names the original Jupiter and Jupiter SE
-only — those use the documented older protocol, though note the Beta caveat above.
-If you bought a Jupiter 2 expecting support from what this page said, that was our
-error, not yours.
+The **Elegoo Jupiter 2** is a resin MSLA printer that speaks a plain HTTP/JSON
+LAN API on port 8080 (the "Elegoo5" protocol, reverse-engineered from the Lychee
+Slicer's `WifiElegoo5Printer` driver). It does **not** use SDCP, MQTT, or the
+Chitu controller board — the Jupiter 2 runs Elegoo's own silicon with a Linux
+userland and an HTTP server.
 
-The reason is not that we have not got round to it — it is that **nobody knows how
-the Jupiter 2 talks on the network.** Every Elegoo resin printer anyone has ever
-integrated (Mars, Saturn, the original Jupiter) uses a controller board whose
-protocol is published and unencrypted. The Jupiter 2 does not appear to use that
-board: it carries Elegoo's own silicon rather than the previous model's, it is the
-only Elegoo resin printer that no third-party project has ever communicated with,
-and Elegoo's own network SDK lists no resin printer at all.
+**Supported Models:**
+* **Elegoo Jupiter 2** (the 2023+ model, *not* the original Jupiter or Jupiter SE)
 
-It does accept prints over the local network — Elegoo documents that, and its
-slicer does it — but the protocol it uses to do so has never been captured or
-published, by us or by anyone else.
+**What works:**
+* Live status polling (machine state, print state, layers, elapsed/remaining time, filename)
+* Resin temperature sensors (vat temp, target temp, heater state — with °C/°F conversion)
+* Live camera (RTSP stream via the printer's `/api/printer/livecamera` endpoint; TCP transport by default for cross-subnet reliability, UDP optional in printer settings)
+* Chamber Snapshot for an on-demand still. Tap **1:1** when available to see the original pixels. Zoom with **+** and **−**, the mouse wheel or a pinch. Drag to pan and tap the percentage to reset.
+* File upload to the printer's local storage (`jupiter2_upload` service)
+* Print history with thumbnails (`/api/history`)
+* File listing (port 80 fallback when `/api/files` is unavailable)
+* File deletion (`/api/delete`)
 
-**What would change this:** a network capture from a Jupiter 2 owner. If you have
-one and are willing to record the traffic between your printer and your router
-while a print is sent to it, please comment on
-[#452](https://github.com/danielcherubini/elegoo-homeassistant/issues/452) — that
-single capture is the thing standing between this printer being supported and not.
-Until then, please don't open a new issue for it: the answer will be the same, and
-the one above is where the progress will appear.
+**Known limitations:**
+* **Print start / pause / stop crash the HTTP server** on firmware 01.00.02.25 (verified twice — the server disconnects and requires a reboot). Use the printer's touchscreen to start prints; the API is reliable for status, camera, upload, and history only. This may be fixed in a future firmware update.
+* No light control via local network (cloud-only through the Elegoo Matrix app; the `http::LightHandler` exists in the firmware binary but is not registered on the HTTP router)
+* No broadcast discovery — enter the printer's IP manually (Settings → Network → Device Info)
+* Wi-Fi only; no USB or Ethernet
+* Single-client binding — only one authenticated client at a time (Lychee, SatelLite, or this integration). If another app holds the binding, login fails with "IP already bound by \<ip\>". Status polling works without auth.
+
+**Setup:**
+1. On your printer: **Settings → Network** — note the IP address shown under Device Info
+2. In Home Assistant: **Settings → Devices & Services → Add Integration → Elegoo Printer**
+3. Choose "Enter IP manually" and type the printer's IP
+4. The integration will probe the printer over HTTP and walk you through the options
+
+**Uploading from your computer**
+
+Add a Manual card to your dashboard. For `entry_id`, open **Settings → Devices & Services → Elegoo Printer** and choose **Copy entry ID** from the Jupiter 2 entry's menu.
+
+```yaml
+type: custom:jupiter2-upload-card
+entry_id: "YOUR_JUPITER_2_ENTRY_ID"
+```
+
+Choose a `.goo` or `.ctb` file and click **Upload**. The card uses the original
+filename unless you enter another one. Printing stays off by default.
+Home Assistant needs temporary space for the file. The card sends up to 50 MiB
+at a time, and the service removes the temporary files after success or failure.
+Automations can still pass `file_path` to `elegoo_printer.jupiter2_upload` to
+read an existing file on the Home Assistant host. User-triggered host-path
+uploads require an administrator. Internal automations are also permitted.
+The resolved file must be inside a directory Home Assistant allows, and
+the original is preserved. For a dedicated print directory, add this under
+your existing `homeassistant:` configuration and restart Home Assistant.
+
+```yaml
+homeassistant:
+  allowlist_external_dirs:
+    - "/config/prints"
+```
+
+Allow only the print directory. Browser-selected uploads require no directory
+configuration.
+
+**Network Requirements:**
+- Printer and Home Assistant must be on the same network/subnet
+- Port 8080 (HTTP) must be accessible between HA and printer
+
+Protocol details are documented in [docs/research/elegoo-jupiter-2-connectivity.md](docs/research/elegoo-jupiter-2-connectivity.md).
 
 ---
 
@@ -349,7 +419,7 @@ The integration provides a comprehensive set of entities including **Live Camera
 
 **Firmware update (SDCP V3 printers):** a **Firmware** update entity shows new printer firmware in **Settings → Updates**, with Elegoo's changelog as release notes. It is read-only — SDCP has no command to install firmware, so install it from the printer's screen.
 
-**Filament / Canvas A1–A4 sensors (CC1 and CC2):** Gcode file-detail and optional proxy sensors are created at setup time (proxy extras are only added when a proxy URL is configured). They stay **available** between prints; when there is no current job data they report **unknown** rather than becoming **unavailable**, so automations and history are not disrupted each time a print ends.
+**Filament / Canvas A1–A4 sensors (CC1 and CC2):** Gcode file-detail and per-slot filament sensors are created at setup time (the per-slot sensors when the G-code is read from the printer, which is the default, or when a proxy URL is configured). They stay **available** between prints; when there is no current job data they report **unknown** rather than becoming **unavailable**, so automations and history are not disrupted each time a print ends.
 
 **Print file (CC2):** a select listing the G-code files in the printer's local storage, read over MQTT (method 1044) every ten minutes and on the **Refresh File List** button. Choosing a file does not start it: press **Print Selected File**, which prints from the tray chosen in **Print Tray** (Automatic or A1-A4, Canvas printers only) with bed leveling on, as in the slicer - or pass the select's state to `start_print` as `filename` to skip leveling.
 
@@ -362,10 +432,17 @@ Includes a blueprint for mobile notifications. [Import it here.](https://my.home
 Compatible with
 [Spoolman Home Assistant](https://github.com/Disane87/spoolman-homeassistant).
 Some approaches are available depending on your printer and
-firmware: automated per-slot tracking for CC2 via the gcode capture
-proxy, live extrusion tracking for CC1 with OpenCentauri firmware,
-or a filename-template workaround for CC1 on stock firmware. See
-[SPOOLMAN.md](SPOOLMAN.md) for setup and example automations.
+firmware: automated per-slot tracking for the CC2 and the CC1 from
+the G-code each printer serves back (or from the gcode capture
+proxy), live extrusion tracking for CC1 with OpenCentauri firmware,
+or a filename-template workaround for a CC1 whose G-code cannot be
+read. See [SPOOLMAN.md](SPOOLMAN.md) for setup and example automations.
+
+## 🧊 3D Print Preview (resin)
+[Lexos 3D Viewer](https://github.com/Molier/lexos-3d-viewer) is a separate
+integration and card that shows a resin print in 3D up to the current layer,
+with supports that can be faded or hidden. It reads `.goo` and unencrypted
+`.ctb` files from the printer and uses the sensors of this integration.
 
 ---
 

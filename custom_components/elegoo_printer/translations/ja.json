@@ -29,12 +29,14 @@
           "ip_address": "プリンター IP アドレス",
           "cc2_access_code": "アクセスコード（オプション）",
           "gcode_proxy_url": "GCode プロキシ URL（オプション）",
+          "gcode_printer_download": "プリンターから G-code をダウンロード",
           "proxy_host": "プロキシホスト（オプション）",
           "allow_printer_offline": "プリンターはよく電源が切れている",
           "idle_poll_interval": "アイドル時のポーリング間隔（秒）"
         },
         "data_description": {
           "gcode_proxy_url": "elegoo-printer-proxy のベース URL（ホスト、ホスト:ポート、または http(s) URL。スキームを省略すると http が使用されます）。無効にするには空白のままにしてください。",
+          "gcode_printer_download": "印刷の終了後にプリンターから各印刷の G-code を読み取り、スロットごとのフィラメントセンサーを埋めます。プリンターはファイル全体を送信します。GCode プロキシ URL が設定されている場合は無視されます。",
           "proxy_host": "接続に使用するフォワードプロキシのホスト（IP またはホスト名）。プリンターに直接接続する場合は空白のままにしてください。設定すると、MQTT 制御、g-code アップロード、カメラがプロキシにルーティングされます。",
           "allow_printer_offline": "プリンターに到達できない場合でもセットアップを完了します。統合がセットアップ失敗を報告する代わりに、電源が入るまで全てのエンティティは \"Unavailable\"（利用不可）のままです。注意：IP アドレスの誤りや到達不能なプリンターも、電源が切れたプリンターと区別できなくなります。",
           "idle_poll_interval": "何もしていないプリンターを確認する間隔です。印刷中、ポーズ中、レベルリング中、ホーミング中、またはファイルを転送中のプリンターは常に 2 秒ごとに確認されます。大きい値にすると、アイドル時のプリンターの温度は百分の一度ずつ変動し、その変更がすべて記録されるため、Home Assistant のデータベースを小さく保てます。小さい値にすると、開始したばかりの印刷がより早く表示されます。"
@@ -67,6 +69,7 @@
           "proxy_enabled": "プロキシサーバーを有効にする",
           "has_canvas": "Canvas/AMS 搭載",
           "gcode_proxy_url": "GCode プロキシ URL（オプション）",
+          "gcode_printer_download": "プリンターから G-code をダウンロード",
           "external_ip": "外部アドレス（オプション、高度なネットワーク設定用）",
           "allow_printer_offline": "プリンターはよく電源が切れている",
           "idle_poll_interval": "アイドル時のポーリング間隔（秒）"
@@ -75,9 +78,24 @@
           "proxy_enabled": "プリンターのコマンドとカメラストリームを Home Assistant 内の単一接続経由でルーティングし、プリンターの同時接続数制限を回避します。",
           "has_canvas": "接続された Canvas (AMS) マルチマテリアルユニットのスロットごとのフィラメントエンティティを有効にします。",
           "gcode_proxy_url": "elegoo-printer-proxy のベース URL（ホスト、ホスト:ポート、または http(s) URL。スキームを省略すると HTTP が使用されます）。無効にするには空白のままにしてください。",
+          "gcode_printer_download": "印刷の終了後にプリンターから各印刷の G-code の先頭と末尾を読み取り、スロットごとのフィラメントセンサーを埋めます。途中で停止した印刷はファイル全体を読み取ります。GCode プロキシ URL が設定されている場合は無視されます。",
           "external_ip": "内蔵プロキシサーバーのみが使用: 他のデバイスがアクセスするために使用するアドレス。Home Assistant のアドレスを自動検出するには空白のままにしてください。Kubernetes/Docker またはリバースプロキシ環境用。ポート 3030 および 3031 が自動的に追加されます。",
           "allow_printer_offline": "プリンターに到達できない場合でもセットアップを完了します。統合がセットアップ失敗を報告する代わりに、電源が入るまで全てのエンティティは \"Unavailable\"（利用不可）のままです。注意：IP アドレスの誤りや到達不能なプリンターも、電源が切れたプリンターと区別できなくなります。",
           "idle_poll_interval": "何もしていないプリンターを確認する間隔です。印刷中、ポーズ中、レベルリング中、ホーミング中、またはファイルを転送中のプリンターは常に 2 秒ごとに確認されます。大きい値にすると、アイドル時のプリンターの温度は百分の一度ずつ変動し、その変更がすべて記録されるため、Home Assistant のデータベースを小さく保てます。小さい値にすると、開始したばかりの印刷がより早く表示されます。"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached.",
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     }
@@ -145,6 +163,17 @@
         "description": "プロキシ経由でシリアル番号を読み取ることができませんでした。\n\n手動で入力してください — プリンター下のラベルと、プリンター自体の「設定 → ネットワーク」に表示されています。",
         "data": {
           "serial": "シリアル番号"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     },

@@ -29,12 +29,14 @@
           "ip_address": "Printer IP Address",
           "cc2_access_code": "Access Code (optional)",
           "gcode_proxy_url": "GCode proxy URL (optional)",
+          "gcode_printer_download": "Download G-code from the printer",
           "proxy_host": "Proxy Host (optional)",
           "allow_printer_offline": "Printer is often switched off",
           "idle_poll_interval": "Idle polling interval (seconds)"
         },
         "data_description": {
           "gcode_proxy_url": "Base URL of the elegoo-printer-proxy (host, host:port, or http(s) URL. HTTP is used if you omit the scheme). Leave blank to disable.",
+          "gcode_printer_download": "Fills the per-slot filament sensors by reading each print's G-code from the printer after the print ends. The printer sends the whole file. Ignored when a GCode proxy URL is set.",
           "proxy_host": "Host of a forward proxy to connect through (IP or hostname). Leave blank to connect directly to the printer. When set, MQTT control, g-code uploads and the camera are routed through the proxy.",
           "allow_printer_offline": "Set up even when the printer can't be reached. All entities stay \"Unavailable\" until it is powered on, instead of the integration reporting a failed setup. Note: a wrong IP address or unreachable printer then looks the same as a switched-off one.",
           "idle_poll_interval": "How often to check a printer that is doing nothing. A printer that is printing, pausing, levelling, homing or transferring a file is always checked every 2 seconds. A larger number keeps the Home Assistant database small, because an idle printer's temperatures drift by hundredths of a degree and every change is recorded; a smaller number makes a newly started print appear sooner."
@@ -59,6 +61,20 @@
           "idle_poll_interval": "How often to check a printer that is doing nothing. A printer that is printing, pausing, levelling, homing or transferring a file is always checked every 2 seconds. A larger number keeps the Home Assistant database small, because an idle printer's temperatures drift by hundredths of a degree and every change is recorded; a smaller number makes a newly started print appear sooner."
         }
       },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached. All entities stay \"Unavailable\" until it is powered on, instead of the integration reporting a failed setup.",
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
+        }
+      },
       "websocket_options": {
         "title": "{printer_model} Options",
         "description": "Configure your {printer_model} printer settings.",
@@ -67,6 +83,7 @@
           "proxy_enabled": "Enable the proxy server",
           "has_canvas": "Canvas/AMS installed",
           "gcode_proxy_url": "GCode proxy URL (optional)",
+          "gcode_printer_download": "Download G-code from the printer",
           "external_ip": "External Address (optional, for advanced network setups)",
           "allow_printer_offline": "Printer is often switched off",
           "idle_poll_interval": "Idle polling interval (seconds)"
@@ -75,6 +92,7 @@
           "proxy_enabled": "Route printer commands and the camera stream through a single connection inside Home Assistant, working around the printer's limit on simultaneous connections.",
           "has_canvas": "Enable per-slot filament entities for a connected Canvas (AMS) multi-material unit.",
           "gcode_proxy_url": "Base URL of the elegoo-printer-proxy (host, host:port, or http(s) URL. HTTP is used if you omit the scheme). Leave blank to disable.",
+          "gcode_printer_download": "Fills the per-slot filament sensors by reading the start and end of each print's G-code from the printer after the print ends. A print that stops early is read in full. Ignored when a GCode proxy URL is set.",
           "external_ip": "Only used by the built-in proxy server: the address other devices should use to reach it. Leave blank to auto-detect this Home Assistant's address. For Kubernetes/Docker or reverse-proxy setups. Ports 3030 and 3031 are appended automatically.",
           "allow_printer_offline": "Set up even when the printer can't be reached. All entities stay \"Unavailable\" until it is powered on, instead of the integration reporting a failed setup. Note: a wrong IP address or unreachable printer then looks the same as a switched-off one.",
           "idle_poll_interval": "How often to check a printer that is doing nothing. A printer that is printing, pausing, levelling, homing or transferring a file is always checked every 2 seconds. A larger number keeps the Home Assistant database small, because an idle printer's temperatures drift by hundredths of a degree and every change is recorded; a smaller number makes a newly started print appear sooner."
@@ -145,6 +163,17 @@
         "description": "The serial number could not be read through the proxy.\n\nEnter it manually — it is shown on the label under the printer, and on the printer itself at Settings → Network.",
         "data": {
           "serial": "Serial Number"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     },

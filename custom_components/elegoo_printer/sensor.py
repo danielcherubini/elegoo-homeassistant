@@ -5,6 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from homeassistant.components.sensor import SensorEntity
+from homeassistant.const import UnitOfInformation
+from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 
 from .const import CONF_GCODE_PROXY_URL, LOGGER
 from .definitions import (
@@ -18,12 +21,14 @@ from .definitions import (
     PRINTER_STATUS_FDM_CURRENT_EXTRUSION,
     PRINTER_STATUS_FDM_TOTAL_EXTRUSION,
     PRINTER_STATUS_GCODE_PROXY_FILAMENT,
+    PRINTER_STATUS_JUPITER,
     PRINTER_STATUS_RESIN,
     PRINTER_STATUS_RESIN_VAT_HEATER,
     ElegooPrinterSensorEntityDescription,
 )
 from .entity import ElegooPrinterEntity
-from .sdcp.models.enums import PrinterType, ProtocolVersion
+from .gcode import printer_download_enabled
+from .sdcp.models.enums import PrinterType, ProtocolVersion, TransportType
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -54,8 +59,11 @@ async def async_setup_entry(
 
     sensors: list[ElegooPrinterSensorEntityDescription] = []
 
-    # Common status sensors (all printers, both V1 and V3)
-    sensors.extend(PRINTER_STATUS_COMMON)
+    sensors.extend(
+        PRINTER_STATUS_JUPITER
+        if printer.transport_type == TransportType.JUPITER_HTTP
+        else PRINTER_STATUS_COMMON
+    )
 
     # Common attributes (both V1 and V3)
     sensors.extend(PRINTER_ATTRIBUTES_COMMON)
@@ -75,14 +83,16 @@ async def async_setup_entry(
         if protocol_version == ProtocolVersion.CC2:
             sensors.extend(PRINTER_STATUS_CC2_GCODE_FILAMENT)
 
-        # Per-slot filament usage from the gcode capture proxy — any FDM
-        # printer with a proxy configured (CC2 fetches over MQTT status,
-        # CC1 over the SDCP WebSocket client)
+        # Per-slot filament usage (A1-A4): from the gcode capture proxy when
+        # its URL is set, otherwise read from the printer's own copy of the
+        # G-code (CC2 over /download, SDCP/WebSocket printers over /local/).
         config = {
             **(entry.data or {}),
             **(entry.options or {}),
         }
-        if config.get(CONF_GCODE_PROXY_URL):
+        if config.get(CONF_GCODE_PROXY_URL) or printer_download_enabled(
+            printer, config
+        ):
             sensors.extend(PRINTER_STATUS_GCODE_PROXY_FILAMENT)
 
         # Current extrusion
@@ -123,15 +133,55 @@ class ElegooPrinterSensor(ElegooPrinterEntity, SensorEntity):
         coordinator: ElegooDataUpdateCoordinator,
         entity_description: ElegooPrinterSensorEntityDescription,
     ) -> None:
-        """
-        Initialize an Elegoo printer sensor entity with the given data coordinator and entity description.
-
-        For duration sensors on FDM printers, sets the native unit of measurement to seconds.
-        """  # noqa: E501
+        """Initialize the sensor from its printer-specific description."""
         super().__init__(coordinator)
         self.entity_description = entity_description
         self._attr_unique_id = coordinator.generate_unique_id(
             self.entity_description.key
+        )
+
+    @property
+    def suggested_unit_of_measurement(self) -> str | None:
+        """Display remaining memory in GB from 1 GB upward, otherwise MB."""
+        if self.entity_description.key == "remaining_memory":
+            bits = self.native_value
+            if isinstance(bits, (int, float)) and bits >= 8_000_000_000:  # noqa: PLR2004
+                return UnitOfInformation.GIGABYTES
+            return UnitOfInformation.MEGABYTES
+        return super().suggested_unit_of_measurement
+
+    async def async_added_to_hass(self) -> None:
+        """Apply the current storage display unit to existing registry entries."""
+        await super().async_added_to_hass()
+        self._sync_memory_display_unit()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Update the storage display unit when the available capacity changes."""
+        self._sync_memory_display_unit()
+        super()._handle_coordinator_update()
+
+    @callback
+    def _sync_memory_display_unit(self) -> None:
+        """Refresh HA's stored suggestion without overriding a user's unit."""
+        if (
+            self.entity_description.key != "remaining_memory"
+            or self.registry_entry is None
+            or self.native_value is None
+        ):
+            return
+        options = self.registry_entry.options
+        if "unit_of_measurement" in options.get("sensor", {}):
+            return
+        # HA stores suggested units at registration. Update only on a unit
+        # change so existing entities and later threshold crossings follow it.
+        suggested = dict(options.get("sensor.private", {}))
+        unit = self.suggested_unit_of_measurement
+        if suggested.get("suggested_unit_of_measurement") == unit:
+            return
+        suggested["suggested_unit_of_measurement"] = unit
+        er.async_get(self.hass).async_update_entity_options(
+            self.entity_id, "sensor.private", suggested
         )
 
     @property

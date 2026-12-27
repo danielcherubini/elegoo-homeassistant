@@ -29,6 +29,7 @@ from .const import (
     CONF_CAMERA_ENABLED,
     CONF_CC2_ACCESS_CODE,
     CONF_EXTERNAL_IP,
+    CONF_GCODE_PRINTER_DOWNLOAD,
     CONF_GCODE_PROXY_URL,
     CONF_HAS_CANVAS,
     CONF_IDLE_POLL_INTERVAL,
@@ -36,18 +37,25 @@ from .const import (
     CONF_MQTT_EXTERNAL_PORT,
     CONF_PROXY_ENABLED,
     CONF_PROXY_HOST,
+    CONF_RTSP_TRANSPORT,
     CONF_SERIAL,
     CONFIG_VERSION_5,
     DEFAULT_IDLE_POLL_INTERVAL_SECONDS,
+    DEFAULT_GCODE_PRINTER_DOWNLOAD,
+    DEFAULT_RTSP_TRANSPORT,
     DOMAIN,
     IDLE_POLL_INTERVAL_MAX_SECONDS,
     IDLE_POLL_INTERVAL_MIN_SECONDS,
     LOGGER,
     WEBSOCKET_PORT,
 )
+from .gcode import printer_download_supported
+from .jupiter2.client import Jupiter2Client
+from .jupiter2.discovery import JupiterDiscovery
 from .sdcp.exceptions import (
     ElegooConfigFlowConnectionError,
     ElegooConfigFlowGeneralError,
+    ElegooPrinterConnectionError,
 )
 from .sdcp.models.enums import PrinterType, ProtocolVersion, TransportType
 from .sdcp.models.printer import Printer
@@ -492,7 +500,7 @@ OPTIONS_SCHEMA = vol.Schema(
 )
 
 
-async def _async_test_connection(
+async def _async_test_connection(  # noqa: PLR0912, PLR0915
     hass: HomeAssistant, printer_object: Printer, user_input: dict[str, Any]
 ) -> Printer:
     """
@@ -589,6 +597,30 @@ async def _async_test_connection(
             printer_object.name,
         )
         return printer_object
+    if printer_object.transport_type == TransportType.JUPITER_HTTP:
+        j2_client = Jupiter2Client(
+            printer_ip=printer_object.ip_address or "",
+            logger=LOGGER,
+            printer=printer_object,
+        )
+        try:
+            await j2_client.connect_printer(printer_object)
+        except ElegooPrinterConnectionError as exc:
+            # The login error already includes the binder IP from the
+            # printer's msg field (e.g. "IP already bound by 192.168.1.34").
+            msg = (
+                f"Cannot connect to Jupiter 2 printer "
+                f"{printer_object.name}: {exc}. "
+                f"Disconnect the other app or power-cycle "
+                f"the printer, then retry."
+            )
+            raise ElegooConfigFlowConnectionError(msg) from exc
+        finally:
+            if j2_client.is_connected:
+                await j2_client.disconnect()
+        printer_object.mqtt_broker_enabled = False
+        printer_object.proxy_enabled = False
+        return printer_object
     LOGGER.info(
         "Using WebSocket/SDCP protocol for printer %s during config flow",
         printer_object.name,
@@ -618,7 +650,7 @@ async def _async_test_connection(
     raise ElegooConfigFlowConnectionError(msg)
 
 
-async def _async_validate_input(  # noqa: PLR0912
+async def _async_validate_input(  # noqa: PLR0912, PLR0915
     hass: HomeAssistant,
     user_input: dict[str, Any],
     discovered_printers: list[Printer] | None = None,
@@ -677,8 +709,15 @@ async def _async_validate_input(  # noqa: PLR0912
             if cc2_printers:
                 printer_object = cc2_printers[0]
             else:
-                _errors["base"] = "no_printer_found"
-                return {"printer": None, "errors": _errors}
+                # Try Jupiter 2 HTTP discovery as final fallback
+                j2_printers = await hass.async_add_executor_job(
+                    JupiterDiscovery.discover_as_printers, ip_address
+                )
+                if j2_printers:
+                    printer_object = j2_printers[0]
+                else:
+                    _errors["base"] = "no_printer_found"
+                    return {"printer": None, "errors": _errors}
     if printer_object:
         # Assign ports if proxy is enabled
         if user_input.get(CONF_PROXY_ENABLED, False):
@@ -1125,6 +1164,10 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             )
 
             if self.selected_printer:
+                # Check if printer uses Jupiter 2 HTTP transport
+                if self.selected_printer.transport_type == TransportType.JUPITER_HTTP:
+                    return await self.async_step_jupiter2_options()
+
                 # Check if printer uses CC2 MQTT transport
                 if self.selected_printer.transport_type == TransportType.CC2_MQTT:
                     LOGGER.info(
@@ -1289,7 +1332,7 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         LOGGER.info("Routing to CC2 auth flow for proxy entry")
         return await self.async_step_cc2_auth_check()
 
-    async def async_step_manual_ip(
+    async def async_step_manual_ip(  # noqa: PLR0911, PLR0912
         self,
         user_input: dict[str, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
@@ -1378,6 +1421,19 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 )
                 printer_object = await self._async_probe_websocket_printer(ip_address)
 
+            if not printer_object and ip_address:
+                # Final fallback: Jupiter 2 uses plain HTTP on port 8080 with
+                # no SDCP/CC2 discovery. Probe GET /info directly.
+                LOGGER.debug(
+                    "Discovery silent for %s, probing Jupiter 2 HTTP API",
+                    ip_address,
+                )
+                j2_printers = await self.hass.async_add_executor_job(
+                    JupiterDiscovery.discover_as_printers, ip_address
+                )
+                if j2_printers:
+                    printer_object = j2_printers[0]
+
             if not printer_object:
                 LOGGER.warning("No printer found at IP address: %s", ip_address)
                 _errors["base"] = "no_printer_found"
@@ -1391,6 +1447,9 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
 
                 # Route based on transport type
+                if printer_object.transport_type == TransportType.JUPITER_HTTP:
+                    return await self.async_step_jupiter2_options()
+
                 if printer_object.transport_type == TransportType.CC2_MQTT:
                     LOGGER.info("Routing to CC2 auth flow for manual IP entry")
                     return await self.async_step_cc2_auth_check()
@@ -1469,6 +1528,70 @@ class ElegooFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                             else False
                         ),
                     ): selector.BooleanSelector(selector.BooleanSelectorConfig()),
+                }
+            ),
+            errors=_errors,
+        )
+
+    async def async_step_jupiter2_options(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> config_entries.ConfigFlowResult:
+        """Handle the configuration of Jupiter 2 printer options."""
+        _errors = {}
+        if user_input is not None and self.selected_printer:
+            printer_to_validate = Printer.from_dict(self.selected_printer.to_dict())
+            printer_to_validate.camera_enabled = user_input[CONF_CAMERA_ENABLED]
+            # Preserve external_ip from manual IP entry if set
+            if self.selected_printer.external_ip:
+                printer_to_validate.external_ip = self.selected_printer.external_ip
+            try:
+                validated_printer = await _async_test_connection(
+                    self.hass, printer_to_validate, user_input
+                )
+                await self.async_set_unique_id(unique_id=validated_printer.id)
+                self._abort_if_unique_id_configured()
+                printer_data = validated_printer.to_dict()
+                printer_data[CONF_RTSP_TRANSPORT] = user_input.get(
+                    CONF_RTSP_TRANSPORT, DEFAULT_RTSP_TRANSPORT
+                )
+                return self.async_create_entry(
+                    title=validated_printer.name or "Elegoo Printer",
+                    data=printer_data,
+                )
+            except ElegooConfigFlowConnectionError as exception:
+                LOGGER.error("Connection error: %s", exception)
+                _errors["base"] = "connection"
+            except ElegooConfigFlowGeneralError as exception:
+                LOGGER.error("No printer found: %s", exception)
+                _errors["base"] = "manual_options_no_printer_found"
+            except PlatformNotReady as exception:
+                LOGGER.error(exception)
+                _errors["base"] = "connection"
+            except OSError as exception:
+                LOGGER.exception(exception)
+                _errors["base"] = "unknown"
+
+        return self.async_show_form(
+            step_id="jupiter2_options",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_CAMERA_ENABLED,
+                        default=(
+                            self.selected_printer.camera_enabled
+                            if self.selected_printer
+                            else False
+                        ),
+                    ): selector.BooleanSelector(selector.BooleanSelectorConfig()),
+                    vol.Required(
+                        CONF_RTSP_TRANSPORT, default=DEFAULT_RTSP_TRANSPORT
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=["tcp", "udp"],
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                 }
             ),
             errors=_errors,
@@ -1924,6 +2047,7 @@ _OPTIONS_STEP_IDS: dict[TransportType, str] = {
     TransportType.CC2_MQTT: "cc2_options",
     TransportType.MQTT: "mqtt_options",
     TransportType.WEBSOCKET: "websocket_options",
+    TransportType.JUPITER_HTTP: "jupiter2_options",
 }
 
 
@@ -1960,6 +2084,8 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             return await self.async_step_cc2_options(user_input)
         if printer.transport_type == TransportType.MQTT:
             return await self.async_step_mqtt_options(user_input)
+        if printer.transport_type == TransportType.JUPITER_HTTP:
+            return await self.async_step_jupiter2_options(user_input)
         return await self.async_step_websocket_options(user_input)
 
     async def _async_step_transport_options(  # noqa: PLR0913
@@ -2102,6 +2228,10 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
                 printer_data[CONF_GCODE_PROXY_URL] = proxy_url
             else:
                 printer_data.pop(CONF_GCODE_PROXY_URL, None)
+            if CONF_GCODE_PRINTER_DOWNLOAD in user_input:
+                printer_data[CONF_GCODE_PRINTER_DOWNLOAD] = bool(
+                    user_input[CONF_GCODE_PRINTER_DOWNLOAD]
+                )
 
             # Persist proxy_host unconditionally, *including* the empty string.
             # The options flow merges data-first ({**entry.data, **entry.options}),
@@ -2141,6 +2271,9 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             vol.Optional(CONF_GCODE_PROXY_URL, default=""): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
             ),
+            vol.Required(
+                CONF_GCODE_PRINTER_DOWNLOAD, default=DEFAULT_GCODE_PRINTER_DOWNLOAD
+            ): selector.BooleanSelector(selector.BooleanSelectorConfig()),
             vol.Optional(CONF_PROXY_HOST, default=""): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
             ),
@@ -2224,6 +2357,73 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
         else:
             suggested[CONF_GCODE_PROXY_URL] = ""
         return suggested
+
+    async def async_step_jupiter2_options(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Handle options for Jupiter 2 printers."""
+
+        async def _process_jupiter2_options_input(
+            user_input: dict[str, Any],
+            printer: Printer,
+            _errors: dict[str, str],
+        ) -> config_entries.ConfigFlowResult | None:
+            typed_ip = user_input.get(CONF_IP_ADDRESS)
+            if typed_ip is not None and not typed_ip.strip():
+                _errors[CONF_IP_ADDRESS] = "manual_ip_no_valid_ip"
+                return self.async_show_form(
+                    step_id="jupiter2_options",
+                    data_schema=self.add_suggested_values_to_schema(
+                        vol.Schema(self._jupiter2_options_schema()),
+                        suggested_values=user_input,
+                    ),
+                    errors=_errors,
+                )
+
+            printer.ip_address = user_input.get(CONF_IP_ADDRESS, printer.ip_address)
+            printer.camera_enabled = user_input.get(CONF_CAMERA_ENABLED, False)
+            printer_data = printer.to_dict()
+            printer_data[CONF_ALLOW_PRINTER_OFFLINE] = bool(
+                user_input.get(CONF_ALLOW_PRINTER_OFFLINE, False)
+            )
+            printer_data[CONF_RTSP_TRANSPORT] = user_input.get(
+                CONF_RTSP_TRANSPORT, DEFAULT_RTSP_TRANSPORT
+            )
+
+            return self.async_create_entry(
+                title=printer.name,
+                data=printer_data,
+            )
+
+        return await self._async_step_transport_options(
+            user_input,
+            TransportType.JUPITER_HTTP,
+            schema=self._jupiter2_options_schema(),
+            suggested_values=lambda settings: settings,
+            process_input=_process_jupiter2_options_input,
+        )
+
+    @staticmethod
+    def _jupiter2_options_schema() -> dict:
+        return {
+            vol.Required(CONF_IP_ADDRESS): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
+            ),
+            vol.Required(CONF_CAMERA_ENABLED, default=False): selector.BooleanSelector(
+                selector.BooleanSelectorConfig()
+            ),
+            vol.Required(
+                CONF_ALLOW_PRINTER_OFFLINE, default=False
+            ): selector.BooleanSelector(selector.BooleanSelectorConfig()),
+            vol.Required(CONF_RTSP_TRANSPORT, default=DEFAULT_RTSP_TRANSPORT): (
+                selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=["tcp", "udp"],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                )
+            ),
+        }
 
     async def async_step_mqtt_options(
         self, user_input: dict[str, Any] | None = None
@@ -2323,10 +2523,15 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             return {"printer_model": printer.model or printer.name or "Printer"}
 
         def _websocket_options_schema_for(printer: Printer) -> dict:
-            # Resin printers have no Canvas unit and nothing for the gcode proxy
-            # to capture, so those fields are FDM-only.
+            # Resin printers have no Canvas unit and no filament usage for the
+            # gcode proxy, so those fields are FDM-only. The printer download is
+            # offered only where it works: a confirmed FDM printer on a protocol
+            # with a file download.
             is_fdm = printer.printer_type != PrinterType.RESIN
-            return self._websocket_options_schema(is_fdm=is_fdm)
+            return self._websocket_options_schema(
+                is_fdm=is_fdm,
+                printer_download=printer_download_supported(printer),
+            )
 
         async def _process_websocket_options_input(
             user_input: dict[str, Any],
@@ -2400,6 +2605,10 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
                     printer_data[CONF_GCODE_PROXY_URL] = proxy_url
                 else:
                     printer_data.pop(CONF_GCODE_PROXY_URL, None)
+                if CONF_GCODE_PRINTER_DOWNLOAD in user_input:
+                    printer_data[CONF_GCODE_PRINTER_DOWNLOAD] = bool(
+                        user_input[CONF_GCODE_PRINTER_DOWNLOAD]
+                    )
                 printer_data[CONF_ALLOW_PRINTER_OFFLINE] = allow_offline
                 self._stamp_idle_poll_interval(printer_data, user_input)
                 return self.async_create_entry(
@@ -2469,6 +2678,10 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
             printer_data[CONF_GCODE_PROXY_URL] = proxy_url
         else:
             printer_data.pop(CONF_GCODE_PROXY_URL, None)
+        if CONF_GCODE_PRINTER_DOWNLOAD in user_input:
+            printer_data[CONF_GCODE_PRINTER_DOWNLOAD] = bool(
+                user_input[CONF_GCODE_PRINTER_DOWNLOAD]
+            )
         printer_data[CONF_ALLOW_PRINTER_OFFLINE] = bool(
             user_input.get(CONF_ALLOW_PRINTER_OFFLINE, False)
         )
@@ -2479,8 +2692,13 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
         )
 
     @staticmethod
-    def _websocket_options_schema(*, is_fdm: bool) -> dict:
-        """Build the WebSocket/SDCP options schema; Canvas fields are FDM-only."""
+    def _websocket_options_schema(*, is_fdm: bool, printer_download: bool) -> dict:
+        """
+        Build the WebSocket/SDCP options schema.
+
+        Canvas and gcode proxy fields are FDM-only; the printer download option
+        is shown only when ``printer_download`` says this printer supports it.
+        """
         schema: dict = {
             # Both keep ``required: True`` in the rendered form; the defaults only
             # mean a partial (non-UI) validation pass has something to fall back to.
@@ -2500,6 +2718,13 @@ class ElegooOptionsFlowHandler(config_entries.OptionsFlow):
                     selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
                 )
             )
+        if printer_download:
+            schema[
+                vol.Required(
+                    CONF_GCODE_PRINTER_DOWNLOAD,
+                    default=DEFAULT_GCODE_PRINTER_DOWNLOAD,
+                )
+            ] = selector.BooleanSelector(selector.BooleanSelectorConfig())
         schema[vol.Optional(CONF_EXTERNAL_IP)] = selector.TextSelector(
             selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
         )

@@ -38,10 +38,18 @@ CONF_MQTT_BROKER_ENABLED = "mqtt_broker_enabled"
 CONF_MQTT_EXTERNAL_HOST = "mqtt_external_host"
 CONF_MQTT_EXTERNAL_PORT = "mqtt_external_port"
 
+# Jupiter 2 RTSP transport (TCP is the default for cross-subnet reliability)
+CONF_RTSP_TRANSPORT = "rtsp_transport"
+DEFAULT_RTSP_TRANSPORT = "tcp"
+
 # CC2-specific settings
 CONF_CC2_ACCESS_CODE = "cc2_access_code"
 CONF_CC2_TOKEN_STATUS = "cc2_token_status"  # noqa: S105
 CONF_GCODE_PROXY_URL = "gcode_proxy_url"
+# Read each print's G-code back from the printer for the per-slot filament sensors
+# (CC2 and SDCP/WebSocket FDM printers). Ignored while a GCode proxy URL is set.
+CONF_GCODE_PRINTER_DOWNLOAD = "gcode_printer_download"
+DEFAULT_GCODE_PRINTER_DOWNLOAD = True
 CONF_PROXY_HOST = "proxy_host"
 CONF_SERIAL = "serial"
 

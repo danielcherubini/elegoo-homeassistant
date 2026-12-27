@@ -207,7 +207,7 @@ threading.Thread(target=heartbeat, daemon=True).start()
 | Port | Protocol | Stock Firmware | OpenCentauri Firmware |
 |------|----------|---------------|----------------------|
 | **52700** | UDP | Discovery (broadcast) | Discovery (broadcast) |
-| **80** | TCP/HTTP | `PUT /upload`, and `GET /download` for both G-code and timelapse MP4s (measured `200 OK` for a `.gcode` and a `video/…mp4` on fw 02.01.01.07 — see [Downloading a file](#downloading-a-file--the-ordinary-download-endpoint)). All other paths probe as 404 (libhv/1.3.4). | Unknown |
+| **80** | TCP/HTTP | `PUT /upload`, and `GET /download` for both G-code and timelapse MP4s (measured `200 OK` for a `.gcode` and a `video/…mp4` on fw 02.01.01.07; G-code comes back byte-for-byte as uploaded, and the integration reads it for the per-slot filament sensors — see [Downloading a file](#downloading-a-file--the-ordinary-download-endpoint)). All other paths probe as 404 (libhv/1.3.4). | Unknown |
 | **1883** | TCP/MQTT | MQTT broker (TCP). Used by the elegoo-link C++ library (ElegooSlicer, HA integrations). | MQTT broker |
 | **9001** | TCP/WS | MQTT broker (WebSocket). Used by the Device page's bundled JavaScript (`lan_service_web`) for real-time status, file lists, and printer control. | MQTT broker (WebSocket) |
 | **8080** | TCP/HTTP | Camera MJPEG stream **only**. Returns `multipart/x-mixed-replace` for every request regardless of path, query, or auth headers. | Full HTTP API server (files, system info, download, camera) |
@@ -1236,7 +1236,7 @@ class StatusManager:
 |---------------|---------------|--------------|------------------|
 | `GET /system/info` | ❌ 404 (see note) | ✅ Port 8080 | Method 1001 (GET_ATTRIBUTES) |
 | `GET /files` | ❌ 404 | ✅ Port 8080 | Method 1044 (GET_FILE_LIST) |
-| `GET /download` | ⚠️ Works for G-code (bare file name as 1044 lists it) and timelapse MP4s (`video/…` form) on port 80, fw 02.01.01.07 — see [Downloading a file](#downloading-a-file--the-ordinary-download-endpoint). Older probes of other path forms got 404; which forms work is only partly mapped | ✅ Port 8080 | N/A (1057 is a different operation — see below) |
+| `GET /download` | ⚠️ Works for G-code (bare file name as 1044 lists it; byte-for-byte as uploaded; Range ignored) and timelapse MP4s (`video/…` form) on port 80, fw 02.01.01.07 — see [Downloading a file](#downloading-a-file--the-ordinary-download-endpoint). Older probes of other path forms got 404; which forms work is only partly mapped | ✅ Port 8080 | N/A (1057 is a different operation — see below) |
 | `PUT /upload` | ✅ Port 80 | ✅ Port 8080 | N/A (always HTTP) |
 
 > **Note on `/system/info`:** The elegoo-link SDK (v1.3.6) attempts `GET /system/info?X-Token=...` to retrieve the printer's serial number when it isn't already known. On current stock firmware this returns 404, and the SDK falls back to using the serial number obtained from UDP discovery. This suggests the endpoint may be added to stock firmware in a future update, or it may only exist on OpenCentauri. The SDK handles the 404 gracefully.
@@ -1255,7 +1255,7 @@ Based on port scanning, HTTP endpoint probing, and MQTT protocol testing on stoc
 - Control temperatures, fans, lights, speed (MQTT)
 - View camera stream (MJPEG on port 8080)
 - Download recorded timelapse MP4s (HTTP `GET /download` on port 80, with the `time_lapse_video_url` from MQTT method 1036 as `file_name` — see [Timelapse Videos over LAN](#timelapse-videos-over-lan))
-- Download G-code file content (HTTP `GET /download` on port 80, `file_name` as the bare name method 1044 lists — measured on fw 02.01.01.07, [Downloading a file](#downloading-a-file--the-ordinary-download-endpoint))
+- Download G-code file content (HTTP `GET /download` on port 80, `file_name` as the bare name method 1044 lists — measured on fw 02.01.01.07, byte-for-byte as uploaded, [Downloading a file](#downloading-a-file--the-ordinary-download-endpoint)); the integration reads it after the print ends for the per-slot filament sensors
 
 **What IS NOT possible:**
 - Download G-code file content via MQTT (method 1057 is not a download method — see below)
@@ -1263,7 +1263,7 @@ Based on port scanning, HTTP endpoint probing, and MQTT protocol testing on stoc
 - SSH or shell access (port 22 closed)
 - Klipper webhooks access (port 34952 closed)
 
-**Implication for per-extruder filament tracking:** The per-slot filament usage breakdown (needed for multi-material Spoolman integration) only exists inside the G-code file itself. It was long assumed that this content could not be retrieved from the printer, which is why the [local network proxy](#g-code-file-structure) captures files at upload time — but that premise has since been falsified: on fw 02.01.01.07 `GET /download` serves G-code back (see above). The proxy remains how this integration actually obtains per-slot data today, because nothing in it fetches files from the printer yet; a retroactive download path is plausible future work, unscoped as of this writing.
+**Implication for per-extruder filament tracking:** The per-slot filament usage breakdown (needed for multi-material Spoolman integration) only exists inside the G-code file itself. It was long assumed that this content could not be retrieved from the printer, which is why the [local network proxy](#g-code-file-structure) captures files at upload time — but that premise has since been falsified: on fw 02.01.01.07 `GET /download` serves G-code back (see above), byte-for-byte. The integration now reads each print's G-code from the printer after the print ends (`gcode/download.py`; the printer does not serve files mid-print) and parses the per-slot usage itself; the proxy, when its URL is configured, stays the only source for that printer.
 
 ### File Upload — Stock Firmware [Stock]
 
@@ -1433,7 +1433,7 @@ GET /download/udisk?file_name=<path>&X-Token=<token>
 
 Returns raw file contents.
 
-> ⚠️ **Stock firmware:** The endpoint works, but its naming rules were misread for a long time. On fw 02.01.01.07 `GET /download` on port 80 answers `200 OK` for **G-code** — measured returning a printed file intact (HTTP 200, size matching method 1044, config block readable at the end of the body; no full byte-for-byte comparison against the uploaded original was performed) when `file_name` is the **bare name** as method 1044 lists it — and for recorded **timelapse MP4s** using method 1036's `time_lapse_video_url` (a `video/…` form) as `file_name`. Older probes that requested other path forms saw 404, so the working vocabulary is only partly mapped: bare names and the `video/…` form are confirmed, a `local/` prefix is untested. Port 8080 never serves this endpoint on stock firmware — it returns the camera MJPEG stream for every request. A *missing or wrong-named* file does **not** answer 404 either: the printer accepts the connection and then stays silent until the client times out. See [Downloading a file](#downloading-a-file--the-ordinary-download-endpoint) and [Timelapse Videos over LAN](#timelapse-videos-over-lan) for the measured behaviour.
+> ⚠️ **Stock firmware:** The endpoint works, but its naming rules were misread for a long time. On fw 02.01.01.07 `GET /download` on port 80 answers `200 OK` for **G-code** — measured returning a printed file byte-for-byte identical to the uploaded original (SHA-256, 2026-11-06) when `file_name` is the **bare name** as method 1044 lists it — and for recorded **timelapse MP4s** using method 1036's `time_lapse_video_url` (a `video/…` form) as `file_name`. Older probes that requested other path forms saw 404, so the working vocabulary is only partly mapped: bare names and the `video/…` form are confirmed, a `local/` prefix is untested. Port 8080 never serves this endpoint on stock firmware — it returns the camera MJPEG stream for every request. A *missing or wrong-named* file does **not** answer 404 either: the printer accepts the connection and then stays silent until the client times out. See [Downloading a file](#downloading-a-file--the-ordinary-download-endpoint) and [Timelapse Videos over LAN](#timelapse-videos-over-lan) for the measured behaviour.
 >
 > For G-code file structure and parsing (e.g. for upload capture), see [G-Code File Structure](#g-code-file-structure).
 
@@ -1802,11 +1802,21 @@ Each entry carries the timelapse columns:
 | `task_id` | UUID | stable per print start |
 | `task_name` | `foo.gcode` | the G-code file name |
 | `begin_time` / `end_time` | Unix seconds | printer-local clock — see the clock caveat below |
-| `task_status` | `1`, `2` observed | terminal values 1..3 |
+| `task_status` | `1`, `2` observed | 1 complete, 2 and 3 cancelled (see below) |
 | `time_lapse_video_status` | `0..3` | enum below |
 | `time_lapse_video_url` | `""` / `picture/<name><ts>` / `video/<name>.mp4` | path on the printer, usable directly as the `/download` `file_name` |
 | `time_lapse_video_size` | bytes | > 0 only when status is 2 |
 | `time_lapse_video_duration` | seconds | > 0 only when status is 2 |
+
+`task_status` values: Elegoo's printer web UI (the ElegooLink page ElegooSlicer
+ships, `resources/web/elegoolink/lan_service_web`) copies `task_status` into the
+SDCP `TaskStatus` field and labels it `{0: "Other", 1: "Complete", 2: "Cancel",
+3: "Cancel", 4: "Printing", 5: "Pause"}`. elegoo-link's `PrintTaskDetail` type
+documents 0 other, 1 completed, 2 exception, 3 stopped. Measured on fw
+02.01.01.13 (50 entries): 40 completed prints were 1, and the 10 that did not
+complete were all 2, including prints stopped from the screen. So 2 is not only
+"exception" on the CC2; 3 has not been seen. The integration treats 2 and 3 as a
+print that did not complete.
 
 `time_lapse_video_status` enum (empirical, 45 entries plus follow-up tests):
 
@@ -1826,7 +1836,16 @@ GET /download?X-Token=<access>&file_name=<name.gcode>          # bare name, as 1
 GET /download?X-Token=<access>&file_name=video%2F<name><ts>.mp4  # timelapse, from 1036
 ```
 
-Both forms were measured on fw 02.01.01.07 by @MrHaku81 (#432, 2026-10-26). The G-code form returns the file **intact** — HTTP 200, size matching method 1044's listing for that file, config block readable at the end of the body (these checks establish the file came back whole by size and tail; no full byte-for-byte comparison against the uploaded original was performed, so this is not claimed as "byte-exact" verified). The MP4 form returns `200 OK` with **both** `Content-Length` and `Transfer-Encoding: chunked` set (prefer chunked when the body is chunk-framed), and `Content-Disposition: attachment; filename="video/<name>.mp4"`.
+Both forms were measured on fw 02.01.01.07 by @MrHaku81 (#432, 2026-10-26). The G-code form returns the file **intact**: HTTP 200, size matching method 1044's listing for that file, config block readable at the end of the body. The MP4 form returns `200 OK` with **both** `Content-Length` and `Transfer-Encoding: chunked` set (prefer chunked when the body is chunk-framed), and `Content-Disposition: attachment; filename="video/<name>.mp4"`.
+
+**Byte-for-byte, and what a client needs** (measured 2026-11-06/07 on a second Centauri Carbon 2, fw 02.01.01.07, LAN-only, no access code):
+
+- **Byte-for-byte.** Two downloads were compared by SHA-256 against the copies elegoo-printer-proxy captured as the slicer uploaded them, and matched: a 1,101,197-byte file and a 93,080,455-byte one. The large file took 12.3 s over Wi-Fi, about 7.5 MB/s.
+- **G-code is chunk-framed too.** The G-code response carries the same header pair as the MP4 one (`Content-Length` with the file size, and `Transfer-Encoding: chunked`), and the body is chunk-framed in 1 MiB chunks. aiohttp 3.11.16, 3.12.15 and 3.13.2 reject such a response as malformed (`400, message="Transfer-Encoding can't be present with Content-Length"`), with the C and the pure-Python parser alike. httpx 0.28.1 (h11 0.16.0) follows the chunked framing, and its body matched the upload-time copy byte for byte, so the integration downloads with Home Assistant's shared httpx client.
+- **Range is ignored.** `Range: bytes=0-4095` and `Range: bytes=-65536` both get `200` with the whole file, so reading the end of a file means streaming all of it.
+- **Names need full percent-encoding.** Names with spaces, parentheses, `+`, `&` and `,` download when the `file_name` value is fully percent-encoded (every byte outside `A-Za-z0-9-._~`, e.g. a space as `%20`).
+- **Token.** `X-Token=123456` works on a printer with no access code set, as for uploads.
+- **Not while printing.** Measured 2026-12-04 on fw 02.01.01.13: a G-code download of the file being printed got no answer at all while the print ran (the same silence as a missing file, below), while `/` still answered a fast 404 — the HTTP server is up, it just does not serve files mid-print. Half a second after the print ended (`machine_status.status` back to 1) the same request served the whole file in 0.5 s. The printer also drops the job's `task_id` and `filename` from `print_status` in the same push that reports the print complete, so a client that wants the G-code of a print must remember the job while it runs and download after it ends. The same is true of the layer: `print_status.current_layer` drops to 0 when a print stops, so the layer a stopped print reached is the last one seen while it ran. That layer matches the `SET_PRINT_STATS_INFO ... CURRENT_LAYER=<n>` line ElegooSlicer writes at each layer change; `print_status.progress` is the slicer's `M73 P` value (time-based), not the file position. The Centauri Carbon (SDCP, V1.4.49) behaves the same way, but says so: every `/local/` request mid-print, including the `preheating_completed` phase, gets HTTP 500 "device busy", and the file is served in 0.1 s once the print is complete.
 
 Two open questions, recorded rather than guessed: which other path forms work (a `local/` prefix is untested; older probes of forms other than these two got 404, which is why this endpoint was documented as G-code-dead from March until this measurement), and whether files on `sdcard`/`udisk` media download the same way.
 
@@ -2596,7 +2615,8 @@ Use this checklist when implementing CC2 support:
 - [ ] File upload (stock: `PUT /upload` on port 80; OpenCentauri: port 8080 with auth)
 - [ ] File detail/metadata (MQTT method 1046)
 - [ ] File thumbnail (MQTT method 1045)
-- [ ] File download (OpenCentauri: HTTP `GET /download` on port 8080; stock firmware: `GET /download` on port 80 serves both G-code by bare name and timelapse MP4s — measured on fw 02.01.01.07, see [Downloading a file](#downloading-a-file--the-ordinary-download-endpoint); the integration exposes neither yet)
+- [x] G-code download for the per-slot filament sensors (stock firmware: `GET /download` on port 80, bare name, streamed whole because Range is ignored — measured on fw 02.01.01.07, see [Downloading a file](#downloading-a-file--the-ordinary-download-endpoint); `gcode/download.py`)
+- [ ] File download in general (OpenCentauri: HTTP `GET /download` on port 8080; stock firmware: timelapse MP4s download from port 80 too, but the integration does not expose them)
 - [ ] Delete file (MQTT method 1047) — **served on stock firmware, and implemented in this integration (`cleanup_files`).** It works only with `{"storage_media": "local", "file_path": ["<name>"]}` — the key `file_path` **and** a list value; every other shape tried, including the `filename`/`file_name` keys this integration originally shipped and a scalar under `file_path`, answers `error_code: 1003` and leaves the file in place. Measured on fw 02.01.01.07, and the shape comes from the ElegooLink web UI OrcaSlicer ships rather than from guesswork (#432). An earlier reading of eleven failed shapes — "not served on stock firmware" — was wrong: none of the eleven varied the value type. The service confirms a delete by re-listing with 1044 rather than reading the reply, so a `0` that leaves the file listed is reported as a failure. See [Delete File](#delete-file-both). Timelapse `video/…` paths are still unmeasured.
 
 ### Peripheral Control
@@ -3014,6 +3034,12 @@ queued G-code.
 ---
 
 ## Changelog
+
+### 2026-11-07 - G-code download measured for per-slot filament data
+- `GET /download` returns G-code byte-for-byte as uploaded (SHA-256 against upload-time copies, 1.1 MB and 93 MB); about 7.5 MB/s over Wi-Fi
+- The G-code response sets both `Content-Length` and `Transfer-Encoding: chunked`; aiohttp 3.11–3.13 reject it, httpx accepts it
+- `Range` is ignored; names need full percent-encoding
+- The integration reads each print's G-code from the printer for the per-slot filament sensors
 
 ### 2026-07-04 - Open Source Cross-Reference Validation
 

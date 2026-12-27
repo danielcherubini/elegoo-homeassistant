@@ -22,6 +22,7 @@ from homeassistant.exceptions import PlatformNotReady
 from custom_components.elegoo_printer.config_flow import ElegooOptionsFlowHandler
 from custom_components.elegoo_printer.const import (
     CONF_ALLOW_PRINTER_OFFLINE,
+    CONF_GCODE_PRINTER_DOWNLOAD,
     CONF_GCODE_PROXY_URL,
     CONF_PROXY_ENABLED,
 )
@@ -478,3 +479,109 @@ class TestBlankAddressIsNeverSaved:
         assert result["type"] == FlowResultType.FORM
         assert result["step_id"] == step
         assert result["errors"][CONF_IP_ADDRESS] == "manual_ip_no_valid_ip"
+
+
+SDCP_RESIN_ENTRY_DATA = {
+    **WEBSOCKET_ENTRY_DATA,
+    "name": "Saturn 4 Ultra",
+    "model": "Saturn 4 Ultra",
+}
+
+# A printer whose type was never recorded and cannot be told from its model.
+SDCP_UNKNOWN_TYPE_ENTRY_DATA = {
+    **WEBSOCKET_ENTRY_DATA,
+    "name": "Unknown Printer",
+    "model": "Unknown Printer",
+}
+
+
+def _schema_default(flow_result: Any, key: str) -> Any:
+    """Return the default of ``key`` in a shown form's schema."""
+    marker = next(
+        marker for marker in flow_result["data_schema"].schema if marker == key
+    )
+    return marker.default()
+
+
+class TestPrinterDownloadOption:
+    """
+    The "Download G-code from the printer" option on the options forms.
+
+    Offered where a printer download exists (CC2 and SDCP/WebSocket FDM), on by
+    default, and saved like any other field, including while the printer is off.
+    """
+
+    @pytest.mark.parametrize(
+        ("entry_data", "step"),
+        [(CC2_ENTRY_DATA, "cc2_options"), (WEBSOCKET_ENTRY_DATA, "websocket_options")],
+    )
+    async def test_offered_and_on_by_default(
+        self, entry_data: dict[str, Any], step: str
+    ) -> None:
+        flow = _make_options_flow(entry_data)
+        result = await getattr(flow, f"async_step_{step}")()
+
+        assert CONF_GCODE_PRINTER_DOWNLOAD in await _form_fields(flow, step)
+        assert _schema_default(result, CONF_GCODE_PRINTER_DOWNLOAD) is True
+
+    @pytest.mark.parametrize(
+        ("entry_data", "step"),
+        [
+            (SDCP_RESIN_ENTRY_DATA, "websocket_options"),
+            (SDCP_UNKNOWN_TYPE_ENTRY_DATA, "websocket_options"),
+            (MQTT_ENTRY_DATA, "mqtt_options"),
+        ],
+    )
+    async def test_not_offered_without_a_printer_download(
+        self, entry_data: dict[str, Any], step: str
+    ) -> None:
+        flow = _make_options_flow(entry_data)
+        assert CONF_GCODE_PRINTER_DOWNLOAD not in await _form_fields(flow, step)
+
+    async def test_cc2_save_keeps_the_choice(self) -> None:
+        flow = _make_options_flow(CC2_ENTRY_DATA)
+        result = await flow.async_step_cc2_options(
+            user_input={CONF_IP_ADDRESS: _DOC_IP, CONF_GCODE_PRINTER_DOWNLOAD: False}
+        )
+
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        assert result["data"][CONF_GCODE_PRINTER_DOWNLOAD] is False
+
+    async def test_websocket_save_keeps_the_choice(self) -> None:
+        flow = _make_options_flow(WEBSOCKET_ENTRY_DATA)
+        tested = Printer.from_dict({**WEBSOCKET_ENTRY_DATA, "ip_address": _DOC_IP})
+        with patch(
+            "custom_components.elegoo_printer.config_flow._async_test_connection",
+            new=AsyncMock(return_value=tested),
+        ):
+            result = await flow.async_step_websocket_options(
+                user_input={
+                    CONF_IP_ADDRESS: _DOC_IP,
+                    CONF_PROXY_ENABLED: False,
+                    CONF_GCODE_PRINTER_DOWNLOAD: False,
+                }
+            )
+
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        assert result["data"][CONF_GCODE_PRINTER_DOWNLOAD] is False
+
+    async def test_offline_save_keeps_the_choice(self) -> None:
+        """Saved from the stored printer, the option must still be carried over."""
+        flow = _make_options_flow(WEBSOCKET_ENTRY_DATA)
+        with patch(
+            "custom_components.elegoo_printer.config_flow._async_test_connection",
+            new=AsyncMock(
+                side_effect=ElegooConfigFlowConnectionError("printer is off")
+            ),
+        ):
+            result = await flow.async_step_websocket_options(
+                user_input={
+                    CONF_IP_ADDRESS: _DOC_IP,
+                    CONF_PROXY_ENABLED: False,
+                    CONF_ALLOW_PRINTER_OFFLINE: True,
+                    CONF_GCODE_PRINTER_DOWNLOAD: False,
+                }
+            )
+
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        assert result["data"][CONF_GCODE_PRINTER_DOWNLOAD] is False

@@ -1,5 +1,5 @@
 blueprint:
-  name: Elegoo Printer Progress Notification (v8)
+  name: Elegoo Printer Progress Notification (v9)
   description: Sends notifications for printer progress, status changes, and error states.
   author: Daniel Cherubini
   homeassistant:
@@ -47,11 +47,12 @@ blueprint:
       name: Progress Notification Frequency
       description: >-
         Send a progress notification every N percent of completion.
-        10 notifies at 10%, 20%, 30%…100% (default). 1 = every percent.
+        10 notifies at 10%, 20%, 30%…100% (default). 1 = every percent. 0 = disabled.
       default: "10"
       selector:
         select:
           options:
+            - "0"
             - "1"
             - "2"
             - "5"
@@ -128,6 +129,8 @@ action:
   - choose:
       # Handle print progress notifications (triggered by percent_complete_entity changes)
       - conditions:
+          - condition: template
+            value_template: "{{ percent_every | int != 0 }}"
           - condition: template
             value_template: "{{ trigger.entity_id == percent_complete_entity }}"
           - condition: template

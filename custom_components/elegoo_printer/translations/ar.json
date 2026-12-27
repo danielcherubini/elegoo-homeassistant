@@ -29,12 +29,14 @@
           "ip_address": "عنوان IP للطابعة",
           "cc2_access_code": "رمز الوصول (اختياري)",
           "gcode_proxy_url": "عنوان URL وكيل GCode (اختياري)",
+          "gcode_printer_download": "تنزيل G-code من الطابعة",
           "proxy_host": "مضيف الوسيط (اختياري)",
           "allow_printer_offline": "الطابعة تُطفأ غالبًا",
           "idle_poll_interval": "فاصل التحقق أثناء الخمول (ثوانٍ)"
         },
         "data_description": {
           "gcode_proxy_url": "عنوان URL الأساسي لـ elegoo-printer-proxy (مضيف، مضيف:منفذ، أو عنوان http(s)؛ يُستخدم http إذا لم يُحدد البروتوكول). اتركه فارغًا لتعطيله.",
+          "gcode_printer_download": "يملأ مستشعرات الخيوط لكل فتحة بقراءة G-code لكل طباعة من الطابعة بعد انتهاء الطباعة. ترسل الطابعة الملف كاملاً. يتم تجاهله عند تعيين عنوان URL لوكيل GCode.",
           "proxy_host": "مضيف وكيل أمامي يتم الاتصال من خلاله (عنوان IP أو اسم مضيف). اتركه فارغًا للاتصال مباشرةً بالطابعة. عند تعيينه، يتم توجيه التحكم في MQTT وحمولات g-code والكاميرا عبر الوسيط.",
           "allow_printer_offline": "إتمام الإعداد حتى وإن تعذّر الوصول إلى الطابعة. تبقى جميع الكيانات بحالة \"Unavailable\" (غير متاحة) حتى يتم تشغيلها، بدلًا من أن تُبلِغ الإضافة عن فشل الإعداد. ملاحظة: عندئذٍ يبدو عنوان IP خاطئ أو طابعة يتعذّر الوصول إليها مطابقًا تمامًا لطابعة مطفأة.",
           "idle_poll_interval": "كل كم من الوقت يتم التحقق من طابعة لا تقوم بأي شيء. الطابعة التي تطبع أو تتوقف مؤقتاً أو تسوّي المستوى أو تُوجَّه أو تنقل ملفاً يتم التحقق منها دائماً كل ثانيتين. رقم أكبر يبقي قاعدة بيانات Home Assistant صغيرة، لأن درجات حرارة الطابعة الخاملة تتغير بأجزاء من المئة من الدرجة وكل تغيير يُسجَّل؛ ورقم أصغر يجعل الطباعة التي بدأت للتو تظهر بشكل أسرع."
@@ -67,6 +69,7 @@
           "proxy_enabled": "تفعيل خادم الوكيل",
           "has_canvas": "تم تثبيت Canvas/AMS",
           "gcode_proxy_url": "عنوان URL وكيل GCode (اختياري)",
+          "gcode_printer_download": "تنزيل G-code من الطابعة",
           "external_ip": "العنوان الخارجي (اختياري، لتهيئة الشبكة المتقدمة)",
           "allow_printer_offline": "الطابعة تُطفأ غالبًا",
           "idle_poll_interval": "فاصل التحقق أثناء الخمول (ثوانٍ)"
@@ -75,9 +78,24 @@
           "proxy_enabled": "توجيه أوامر الطابعة وبث الكاميرا عبر اتصال واحد داخل Home Assistant، مما يتحايل على حد الطابعة على الاتصالات المتزامنة.",
           "has_canvas": "تفعيل كيانات الخيوط لكل فتحة لوحدة Canvas (AMS) متعددة المواد المتصلة.",
           "gcode_proxy_url": "عنوان URL الأساسي لـ elegoo-printer-proxy (مضيف، مضيف:منفذ، أو عنوان http(s). يُستخدم HTTP إذا لم يُحدد البروتوكول). اتركه فارغًا لتعطيله.",
+          "gcode_printer_download": "يملأ مستشعرات الخيوط لكل فتحة بقراءة بداية ونهاية G-code لكل طباعة من الطابعة بعد انتهاء الطباعة. تُقرأ الطباعة التي تتوقف مبكرًا كاملة. يتم تجاهله عند تعيين عنوان URL لوكيل GCode.",
           "external_ip": "يُستخدم فقط بواسطة خادم الوكيل المدمج: العنوان الذي يجب أن تستخدمه الأجهزة الأخرى للوصول إليه. اتركه فارغاً للكشف التلقائي لعنوان Home Assistant. لتهيئات Kubernetes/Docker أو الوكيل العكسي. يتم إضافة المنافذ 3030 و3031 تلقائياً.",
           "allow_printer_offline": "إتمام الإعداد حتى وإن تعذّر الوصول إلى الطابعة. تبقى جميع الكيانات بحالة \"Unavailable\" (غير متاحة) حتى يتم تشغيلها، بدلًا من أن تُبلِغ الإضافة عن فشل الإعداد. ملاحظة: عندئذٍ يبدو عنوان IP خاطئ أو طابعة يتعذّر الوصول إليها مطابقًا تمامًا لطابعة مطفأة.",
           "idle_poll_interval": "كل كم من الوقت يتم التحقق من طابعة لا تقوم بأي شيء. الطابعة التي تطبع أو تتوقف مؤقتاً أو تسوّي المستوى أو تُوجَّه أو تنقل ملفاً يتم التحقق منها دائماً كل ثانيتين. رقم أكبر يبقي قاعدة بيانات Home Assistant صغيرة، لأن درجات حرارة الطابعة الخاملة تتغير بأجزاء من المئة من الدرجة وكل تغيير يُسجَّل؛ ورقم أصغر يجعل الطباعة التي بدأت للتو تظهر بشكل أسرع."
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached.",
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     }
@@ -145,6 +163,17 @@
         "description": "تعذّرت قراءة رقم التسلسل عبر الوسيط.\n\nأدخله يدويًا — يظهر على الملصق أسفل الطابعة وعلى الطابعة نفسها في الإعدادات → الشبكة.",
         "data": {
           "serial": "رقم التسلسل"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     },

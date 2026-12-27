@@ -1678,6 +1678,13 @@ class TestEntryRemovalForgetsTheParkedRelease:
     so these tests resolve it off the integration module the same way.
     """
 
+    @pytest.fixture(autouse=True)
+    def _no_saved_print_job(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Leave out the saved print job: it has its own tests, and needs storage."""
+        monkeypatch.setattr(
+            integration_module.PrintJobStore, "async_remove_entry", AsyncMock()
+        )
+
     @staticmethod
     def _hook() -> Callable[..., Awaitable[None]]:
         """Resolve the removal hook off the integration module, as core does."""
@@ -1731,8 +1738,7 @@ class TestEntryRemovalForgetsTheParkedRelease:
             # Removal is terminal and core has already dropped the entry by the
             # time the hook runs (ConfigEntries.async_remove deletes it before
             # calling the remove callback), which is what makes the parked key
-            # forgettable. The hook never consults hass, so the double is only
-            # here to stand in for that dropped-entry hass.
+            # forgettable. The double stands in for that dropped-entry hass.
             hass.config_entries.async_get_entry.return_value = None
             await self._hook()(hass, entry)
 

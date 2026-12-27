@@ -55,6 +55,20 @@ class TestFetchFilamentData:
         assert result == SAMPLE_RESPONSE
         session.get.assert_called_once()
 
+    def test_storage_path_queries_the_bare_name(self) -> None:
+        """SDCP reports /local/<name>; the proxy archived the bare upload name."""
+        client, session = _make_client()
+        resp = AsyncMock()
+        resp.status = 200
+        resp.json = AsyncMock(return_value=SAMPLE_RESPONSE)
+        session.get = MagicMock(return_value=_response_context(resp))
+
+        asyncio.run(client.fetch_filament_data("/local/CC2_benchy.gcode"))
+
+        assert session.get.call_args.kwargs["params"] == {
+            "filename": "CC2_benchy.gcode"
+        }
+
     def test_404_returns_none(self) -> None:
         """404 response returns None."""
         client, session = _make_client()
@@ -207,7 +221,7 @@ class TestRequestProxyFilamentEndToEnd:
             client = ElegooCC2Client(
                 printer_ip="192.0.2.1",
                 serial_number="test-serial",
-                gcode_proxy=proxy,
+                gcode_source=proxy,
             )
             client._cached_status = {
                 "machine_status": {"status": 2},
@@ -235,7 +249,7 @@ class TestRequestProxyFilamentEndToEnd:
             client = ElegooCC2Client(
                 printer_ip="192.0.2.1",
                 serial_number="test-serial",
-                gcode_proxy=proxy,
+                gcode_source=proxy,
             )
             client._cached_status = {
                 "print_status": {"filename": "job.gcode"},
@@ -256,7 +270,7 @@ class TestRequestProxyFilamentEndToEnd:
             client = ElegooCC2Client(
                 printer_ip="192.0.2.1",
                 serial_number="test-serial",
-                gcode_proxy=proxy,
+                gcode_source=proxy,
             )
             client._cached_status = {"print_status": {"filename": "x.gcode"}}
             await client._request_proxy_filament("x.gcode")

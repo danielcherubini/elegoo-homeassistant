@@ -33,7 +33,8 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import StateType
 
     from .sdcp.models.ams import AMSTray
-    from .sdcp.models.printer import PrinterData
+    from .sdcp.models.printer import FileFilamentData, PrinterData
+    from .sensor import ElegooPrinterSensor
     from .websocket.client import ElegooPrinterClient
 
 from .const import LOGGER
@@ -46,7 +47,9 @@ from .sdcp.models.enums import (
 
 _FDM_STATUS_THRESHOLD = 100
 _RESIN_PRINT_STATUS_OPTIONS: list[str] = [
-    s.name.lower() for s in ElegooPrintStatus if s.value < _FDM_STATUS_THRESHOLD
+    s.name.lower()
+    for s in ElegooPrintStatus
+    if s.value < _FDM_STATUS_THRESHOLD or s is ElegooPrintStatus.UNRECOGNIZED
 ]
 _FDM_PRINT_STATUS_OPTIONS: list[str] = [s.name.lower() for s in ElegooPrintStatus]
 
@@ -59,6 +62,20 @@ _MIN_VALID_JOB_TIME = datetime(2000, 1, 1, tzinfo=UTC)
 def _valid_job_time(value: datetime | None) -> datetime | None:
     """Return a job timestamp, or None when the printer clock was unset."""
     return value if value and value >= _MIN_VALID_JOB_TIME else None
+
+
+def _format_print_duration(milliseconds: int | None) -> str | None:
+    """Show whole hours, minutes and seconds, omitting empty units."""
+    if milliseconds is None or milliseconds < 0:
+        return None
+    hours, remainder = divmod(milliseconds // 1000, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    parts = [
+        f"{value} {unit}{'s' if value != 1 else ''}"
+        for value, unit in ((hours, "hr"), (minutes, "min"), (seconds, "sec"))
+        if value
+    ]
+    return " ".join(parts) or "0 secs"
 
 
 def _get_begin_time(printer_data: PrinterData) -> datetime | None:
@@ -220,14 +237,19 @@ def _get_slot_name(printer_data: PrinterData, index: int) -> str | None:
     if tray and tray.filament_name:
         return tray.filament_name
     if printer_data.gcode_filament_data:
-        data = printer_data.gcode_filament_data
-        if index < len(data.filament_names):
-            return data.filament_names[index]
-        for entry in data.color_map:
-            if entry.get("t") == index:
-                name = entry.get("name")
-                if name:
-                    return name
+        return _get_gcode_slot_name(printer_data.gcode_filament_data, index)
+    return None
+
+
+def _get_gcode_slot_name(data: FileFilamentData, index: int) -> str | None:
+    """Get the slicer's filament name for a slot, from the G-code."""
+    if index < len(data.filament_names):
+        return data.filament_names[index]
+    for entry in data.color_map:
+        if entry.get("t") == index:
+            name = entry.get("name")
+            if name:
+                return name
     return None
 
 
@@ -670,6 +692,20 @@ PRINTER_BINARY_STATUS_RESIN_VAT_HEATER: tuple[
     ),
 )
 
+# Binary sensor for the Jupiter 2 chamber light (read-only; no local control)
+PRINTER_BINARY_STATUS_JUPITER_LIGHT: tuple[
+    ElegooPrinterBinarySensorEntityDescription, ...
+] = (
+    ElegooPrinterBinarySensorEntityDescription(
+        key="chamber_light",
+        name="Chamber Light",
+        icon="mdi:lamp",
+        value_fn=lambda printer_data: (
+            printer_data and printer_data.status and printer_data.status.light == 1
+        ),
+    ),
+)
+
 PRINTER_ATTRIBUTES_RESIN: tuple[ElegooPrinterSensorEntityDescription, ...] = (
     ElegooPrinterSensorEntityDescription(
         key="release_film_max",
@@ -879,6 +915,43 @@ PRINTER_STATUS_COMMON: tuple[ElegooPrinterSensorEntityDescription, ...] = tuple(
     _build_status_timing_sensor_descriptions()
     + _build_status_layer_progress_sensor_descriptions()
     + _build_status_diagnostic_sensor_descriptions()
+)
+
+
+def _jupiter_duration_sensor(
+    description: ElegooPrinterSensorEntityDescription,
+) -> ElegooPrinterSensorEntityDescription:
+    """Keep the original entity ID and expose numeric totals alongside the text."""
+
+    def read_ticks(data: PrinterData | None) -> int | None:
+        ticks = description.value_fn(data) if data is not None else None
+        return ticks if isinstance(ticks, int) and ticks >= 0 else None
+
+    def attributes(entity: ElegooPrinterSensor) -> dict[str, int | float]:
+        ticks = read_ticks(entity.coordinator.data)
+        if ticks is None:
+            return {}
+        return {
+            "milliseconds": ticks,
+            "seconds": ticks // 1000,
+            "minutes": ticks / 60_000,
+        }
+
+    # Text states must have no numeric device class, state class or unit.
+    return ElegooPrinterSensorEntityDescription(
+        key=description.key,
+        name=description.name,
+        icon=description.icon,
+        value_fn=lambda data: _format_print_duration(read_ticks(data)),
+        extra_attributes=attributes,
+    )
+
+
+PRINTER_STATUS_JUPITER = tuple(
+    _jupiter_duration_sensor(description)
+    if description.device_class == SensorDeviceClass.DURATION
+    else description
+    for description in PRINTER_STATUS_COMMON
 )
 
 PRINTER_STATUS_RESIN: tuple[ElegooPrinterSensorEntityDescription, ...] = (
@@ -1295,6 +1368,43 @@ def _get_total_filament_used_attributes(printer_data: PrinterData) -> dict:
     return attrs
 
 
+def _get_slot_job_attributes(printer_data: PrinterData, index: int) -> dict:
+    """
+    Name the print job a slot's grams belong to, and what they stand for.
+
+    The data stays on the sensors after the print ends, until the next one
+    starts, so an automation keys on ``task_id`` to deduct each print once.
+    ``usage`` says whether the grams are what the print used: the whole print
+    (``whole_print``), an estimate up to ``stopped_at_layer`` for a print that
+    stopped early (``until_stop``, with the slicer's figure in
+    ``planned_grams``), or only the slicer's plan (``planned``). It is empty
+    while the print runs.
+
+    ``filament_name`` is the slicer's name for the filament these grams
+    belong to. The grams follow the G-code's filament order, and the printers
+    do not report which tray each filament was printed from, so on a print
+    sent to other trays the name sensor (the spool loaded in the tray) can
+    describe a different filament; this one always matches the grams.
+    """
+    if not printer_data or not printer_data.gcode_filament_data:
+        return {}
+    data = printer_data.gcode_filament_data
+    attrs: dict[str, Any] = {}
+    if data.task_id:
+        attrs["task_id"] = data.task_id
+    if data.filename:
+        attrs["filename"] = data.filename
+    attrs["print_result"] = data.print_result
+    attrs["usage"] = data.usage
+    if data.stopped_at_layer is not None:
+        attrs["stopped_at_layer"] = data.stopped_at_layer
+    if index < len(data.planned_per_slot_grams):
+        attrs["planned_grams"] = data.planned_per_slot_grams[index]
+    if name := _get_gcode_slot_name(data, index):
+        attrs["filament_name"] = name
+    return attrs
+
+
 def _get_total_filament_cost(printer_data: PrinterData) -> float | None:
     """Get total filament cost from proxy data."""
     if not printer_data or not printer_data.gcode_filament_data:
@@ -1346,6 +1456,11 @@ PRINTER_STATUS_GCODE_PROXY_FILAMENT: tuple[
             native_unit_of_measurement="g",
             suggested_display_precision=2,
             value_fn=(lambda pd, _i=i: _get_slot_grams(pd, _i)),
+            extra_attributes=(
+                lambda entity, _i=i: _get_slot_job_attributes(
+                    entity.coordinator.data, _i
+                )
+            ),
         )
         for i in range(4)
     ),
@@ -1695,6 +1810,41 @@ PRINTER_FDM_BUTTONS_V3_ONLY: tuple[ElegooPrinterButtonEntityDescription, ...] = 
         icon="mdi:axis-z-arrow",
         available_fn=lambda client: (
             client.printer_data.status.current_status == ElegooMachineStatus.IDLE
+        ),
+    ),
+)
+
+# Jupiter 2 (Elegoo5 HTTP) — resin printer. The client exposes the same
+# print_pause / print_resume / print_stop methods as the SDCP/CC2 clients,
+# so the shared action functions work as-is. Upload is a service, not a
+# button (it needs a local file path the user must supply).
+PRINTER_JUPITER2_BUTTONS: tuple[ElegooPrinterButtonEntityDescription, ...] = (
+    ElegooPrinterButtonEntityDescription(
+        key="pause_print",
+        name="Pause Print",
+        action_fn=_pause_print_action,
+        icon="mdi:pause",
+        available_fn=lambda client: (
+            client.printer_data.status.current_status == ElegooMachineStatus.PRINTING
+        ),
+    ),
+    ElegooPrinterButtonEntityDescription(
+        key="resume_print",
+        name="Resume Print",
+        action_fn=_resume_print_action,
+        icon="mdi:play",
+        available_fn=lambda client: (
+            client.printer_data.status.print_info.status == ElegooPrintStatus.PAUSED
+        ),
+    ),
+    ElegooPrinterButtonEntityDescription(
+        key="stop_print",
+        name="Stop Print",
+        action_fn=_stop_print_action,
+        icon="mdi:stop",
+        available_fn=lambda client: (
+            client.printer_data.status.current_status == ElegooMachineStatus.PRINTING
+            or client.printer_data.status.print_info.status == ElegooPrintStatus.PAUSED
         ),
     ),
 )

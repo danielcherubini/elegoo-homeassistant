@@ -13,12 +13,14 @@ class TransportType(Enum):
         WEBSOCKET: SDCP over WebSocket connection (V3 printers).
         MQTT: SDCP over MQTT broker (V1 printers).
         CC2_MQTT: CC2 MQTT protocol (printer runs broker, HA connects to printer).
+        JUPITER_HTTP: Jupiter 2 HTTP/JSON API (printer runs HTTP server on port 8080).
 
     """
 
     WEBSOCKET = "websocket"
     MQTT = "mqtt"
     CC2_MQTT = "cc2_mqtt"
+    JUPITER_HTTP = "jupiter_http"
 
 
 class ProtocolVersion(Enum):
@@ -417,7 +419,11 @@ class ElegooErrorStatusReason(Enum):
         DISCONNECT_APP: The controlling application disconnected during the print.
         NOZZLE_TEMP_SENSOR_OFFLINE: The nozzle thermistor is offline or disconnected.
         BED_TEMP_SENSOR_OFFLINE: The bed thermistor is offline or disconnected.
-        FILAMENT_ABOUT_TO_RUNOUT: The filament is about to runout but hasn't
+        FILAMENT_ABOUT_TO_RUNOUT: The filament runout sensor tripped. Despite
+            the name, this is the code a Centauri Carbon (fw 1.4.49) reports
+            in task detail for an actual runout pause: the end of the
+            filament has passed the sensor and the printer paused before it
+            reached the extruder.
 
     Example:
         >>> ElegooErrorStatusReason(0)
@@ -545,10 +551,11 @@ class PrinterType(Enum):
             "neptune",  # Matches: Neptune 4 series (all variants)
         ]
 
-        # Resin printer keywords - matches Mars and Saturn series
+        # Resin printer keywords - matches Mars, Saturn and Jupiter series
         resin_keywords = [
             "mars",  # Matches: Mars 3, 4, 4 Ultra, 5, 5 Ultra
             "saturn",  # Matches: Saturn 2, 3, 3 Ultra, 4, 4 Ultra
+            "jupiter",  # Matches: Jupiter 2021 (Chitu SDCP), Jupiter 2 (Elegoo5 HTTP)
         ]
 
         model_lower = model.lower()

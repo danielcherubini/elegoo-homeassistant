@@ -272,21 +272,13 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             # One INFO line per live-to-offline transition, DEBUG for every
             # consecutive failure after it (see ``_log_failed_poll``).
             was_online = self.online
+            # A single slow answer or dropped connection is not an outage.
+            if await self._reconnect_and_retry(api, retry=was_online):
+                return self.data
+
             self.online = False
             self._log_failed_poll(e, was_online=was_online)
             self._apply_retry_cadence()
-
-            try:
-                await self.config_entry.runtime_data.api.reconnect()
-            except (ConnectionError, TimeoutError, *PRINT_TRANSPORT_ERRORS) as recon_e:
-                # A transport must never reach Home Assistant's catch-all from
-                # here: it reports anything that escapes the poll as
-                # "Unexpected error fetching <printer> data" with a full
-                # traceback, for a printer that is simply switched off. A
-                # ``reconnect()`` that behaves returns False instead of raising
-                # (see ``ElegooPrinterApiClient.reconnect``); this is the net that
-                # catches one that does not.
-                LOGGER.warning("Error during reconnect attempt: %s", recon_e)
 
             msg = f"Failed to communicate with printer: {e}"
             raise UpdateFailed(msg) from e
@@ -312,6 +304,42 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             self.online = False
             self._apply_retry_cadence()
             raise
+
+    async def _reconnect_and_retry(self, api: Any, *, retry: bool) -> bool:
+        """
+        Reconnect after a failed poll and, if ``retry`` is set, poll once more.
+
+        Without the second poll, one missed answer makes every entity
+        unavailable until the next poll, 30 seconds later. The periodic
+        side-checks are left to that next poll.
+
+        Returns:
+            True if the second poll succeeded.
+
+        """
+        try:
+            reconnected = await api.reconnect()
+        except (ConnectionError, TimeoutError, *PRINT_TRANSPORT_ERRORS) as err:
+            # A transport must never reach Home Assistant's catch-all from
+            # here: it reports anything that escapes the poll as
+            # "Unexpected error fetching <printer> data" with a full
+            # traceback, for a printer that is simply switched off. A
+            # ``reconnect()`` that behaves returns False instead of raising
+            # (see ``ElegooPrinterApiClient.reconnect``); this is the net that
+            # catches one that does not.
+            LOGGER.warning("Error during reconnect attempt: %s", err)
+            return False
+        if not (retry and reconnected):
+            return False
+
+        try:
+            self._ensure_connected(api)
+            self.data = await api.async_get_printer_data()
+        except PRINT_TRANSPORT_ERRORS as err:
+            LOGGER.debug("Second poll of %s failed too: %s", self.name, err)
+            return False
+        LOGGER.debug("Second poll of %s succeeded", self.name)
+        return True
 
     def _sync_device_firmware(self) -> None:
         """
@@ -357,7 +385,11 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             )
             return
 
-        device_entry = registry.async_get_device(identifiers={(DOMAIN, identifier)})
+        if lookup := getattr(registry, "async_get_device_by_identifier", None):
+            device_entry = lookup((DOMAIN, identifier), entry.entry_id)
+        else:
+            # Home Assistant before 2026.8 has only the global lookup API.
+            device_entry = registry.async_get_device(identifiers={(DOMAIN, identifier)})
         if device_entry is None or device_entry.sw_version == live:
             return
 

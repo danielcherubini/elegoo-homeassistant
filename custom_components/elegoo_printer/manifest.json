@@ -3,10 +3,10 @@
   "name": "Elegoo Printer",
   "codeowners": ["@danielcherubini"],
   "config_flow": true,
-  "dependencies": ["ffmpeg", "file_upload"],
+  "dependencies": ["ffmpeg", "file_upload", "frontend", "http", "lovelace"],
   "documentation": "https://github.com/danielcherubini/elegoo-homeassistant",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/danielcherubini/elegoo-homeassistant/issues",
   "requirements": ["aiomqtt>=2.4.0"],
-  "version": "2.16.0"
+  "version": "2.17.0"
 }

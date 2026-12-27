@@ -29,12 +29,14 @@
           "ip_address": "印表機 IP 位址",
           "cc2_access_code": "存取碼（選填）",
           "gcode_proxy_url": "GCode 代理伺服器 URL（選填）",
+          "gcode_printer_download": "從印表機下載 G-code",
           "proxy_host": "代理伺服器主機（選填）",
           "allow_printer_offline": "印表機經常關機",
           "idle_poll_interval": "閒置輪詢間隔（秒）"
         },
         "data_description": {
           "gcode_proxy_url": "elegoo-printer-proxy 的基礎 URL（主機、主機:連接埠，或 http(s) URL；省略通訊協定時使用 HTTP）。留空則停用。",
+          "gcode_printer_download": "在列印結束後從印表機讀取每次列印的 G-code，以填入各槽位的耗材感測器。印表機會傳送整個檔案。設定 GCode 代理伺服器 URL 時會忽略此選項。",
           "proxy_host": "用來連線的轉送代理伺服器主機（IP 或主機名稱）。留空則直接連線到印表機。設定後，MQTT 控制、G-code 上傳與攝影機都會經由該代理伺服器傳送。",
           "allow_printer_offline": "即使無法連線到印表機也完成設定。在印表機開機前，所有實體都會維持「無法使用」，而不是由整合回報設定失敗。注意：IP 位址錯誤或印表機無法連線時，看起來會與印表機關機相同。",
           "idle_poll_interval": "印表機沒有任何動作的時候，多久檢查一次。正在列印、暫停、調平、歸位或傳輸檔案的印表機，一律每 2 秒檢查一次。數值越大，Home Assistant 資料庫就越小，因為閒置印表機的溫度會以百分之一度的幅度飄移，而且每次變化都會被記錄；數值越小，剛開始的列印越快出現。"
@@ -67,6 +69,7 @@
           "proxy_enabled": "啟用代理伺服器",
           "has_canvas": "已安裝 Canvas/AMS",
           "gcode_proxy_url": "GCode 代理伺服器 URL（選填）",
+          "gcode_printer_download": "從印表機下載 G-code",
           "external_ip": "外部位址（選填，適用於進階網路環境）",
           "allow_printer_offline": "印表機經常關機",
           "idle_poll_interval": "閒置輪詢間隔（秒）"
@@ -75,9 +78,24 @@
           "proxy_enabled": "將印表機指令與攝影機串流經由 Home Assistant 內的單一連線傳送，以避開印表機對同時連線數的限制。",
           "has_canvas": "為已連接的 Canvas（AMS）多色供料裝置啟用各槽位的耗材實體。",
           "gcode_proxy_url": "elegoo-printer-proxy 的基礎 URL（主機、主機:連接埠，或 http(s) URL；省略通訊協定時使用 HTTP）。留空則停用。",
+          "gcode_printer_download": "在列印結束後從印表機讀取每次列印 G-code 的開頭與結尾，以填入各槽位的耗材感測器。提前停止的列印會讀取完整檔案。設定 GCode 代理伺服器 URL 時會忽略此選項。",
           "external_ip": "僅供內建代理伺服器使用：其他裝置用來連線到它的位址。留空則自動偵測此 Home Assistant 的位址。適用於 Kubernetes/Docker 或反向代理環境。連接埠 3030 與 3031 會自動附加。",
           "allow_printer_offline": "即使無法連線到印表機也完成設定。在印表機開機前，所有實體都會維持「無法使用」，而不是由整合回報設定失敗。注意：IP 位址錯誤或印表機無法連線時，看起來會與印表機關機相同。",
           "idle_poll_interval": "印表機沒有任何動作的時候，多久檢查一次。正在列印、暫停、調平、歸位或傳輸檔案的印表機，一律每 2 秒檢查一次。數值越大，Home Assistant 資料庫就越小，因為閒置印表機的溫度會以百分之一度的幅度飄移，而且每次變化都會被記錄；數值越小，剛開始的列印越快出現。"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached.",
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     }
@@ -145,6 +163,17 @@
         "description": "無法經由代理伺服器讀取序號。\n\n請手動輸入：序號印在印表機底部的標籤上，也可在印表機的 設定 → 網路 中查看。",
         "data": {
           "serial": "序號"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     },
