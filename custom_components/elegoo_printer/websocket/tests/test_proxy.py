@@ -265,6 +265,31 @@ class TestElegooPrinterServerUtilities:
         written = b"".join(call.args[0] for call in writes)
         assert written.decode() == script
 
+    @pytest.mark.asyncio
+    async def test_transformed_response_rejects_incomplete_final_character(
+        self, proxy_server: ElegooPrinterServer, sample_printer: Printer
+    ) -> None:
+        """An incomplete character at EOF must not be dropped silently."""
+        data = b'const label = "print";\xe6'
+
+        async def chunks() -> AsyncIterator[bytes]:
+            yield data
+
+        upstream_response = Mock()
+        upstream_response.content.iter_any = chunks
+        client_response = Mock(headers={"content-type": "text/javascript"})
+        client_response.prepare = AsyncMock()
+        client_response.write = AsyncMock()
+        client_response.write_eof = AsyncMock()
+
+        with pytest.raises(UnicodeDecodeError, match="unexpected end of data"):
+            await proxy_server._transformed_streamed_response(
+                Mock(), client_response, upstream_response, sample_printer
+            )
+
+        client_response.write.assert_not_called()
+        client_response.write_eof.assert_not_called()
+
     def test_check_ports_are_available_success(
         self, proxy_server: ElegooPrinterServer
     ) -> None:
