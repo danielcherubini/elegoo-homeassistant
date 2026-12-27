@@ -31,12 +31,9 @@ def _frame_helper(hass: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     Point core's frame helper at this test's hass, then put it back.
 
-    The coordinator's ``registry.async_get_device`` call is reported as
-    deprecated usage on Home Assistant 2026.10, and ``report_usage`` refuses to
-    run at all until the frame helper is set up — it raises ``RuntimeError
-    ("Frame helper not set up")``. With the helper set up the report resolves to
-    a WARNING instead, because the offending frame is in ``custom_components/``,
-    so the deprecated call stays visible in the log rather than being silenced.
+    Registry compatibility checks may use core's frame helper, whose reporting
+    requires a Home Assistant instance. Keep it initialized so such reports
+    remain visible instead of raising "Frame helper not set up".
 
     The helper holds its hass in a module-level container, so this is patched
     rather than assigned: leaving a test's mock behind would point every later
@@ -162,6 +159,46 @@ async def test_poll_updates_the_device_firmware(
     hass.config_entries.async_update_entry.assert_not_called()
 
 
+@pytest.mark.parametrize("device_exists", [True, False])
+async def test_firmware_lookup_is_scoped_to_owning_entry(
+    hass: MagicMock,
+    entry: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    device_exists: bool,
+) -> None:
+    """The new API updates only this entry and works without the removed API."""
+    coordinator = _coordinator(hass, entry, "V1.1.42")
+    own = SimpleNamespace(id="own-device", sw_version="V1.0.0")
+    other = SimpleNamespace(id="other-device", sw_version="V2.0.0")
+    # The same printer identifier can belong to different entries on modern HA.
+    devices = {((DOMAIN, DEVICE_ID), "other-entry"): other}
+    if device_exists:
+        devices[((DOMAIN, DEVICE_ID), ENTRY_ID)] = own
+    registry = SimpleNamespace(
+        async_get_device_by_identifier=MagicMock(
+            side_effect=lambda identifier, config_entry_id: devices.get(
+                (identifier, config_entry_id)
+            )
+        ),
+        async_update_device=MagicMock(),
+    )
+    monkeypatch.setattr(dr, "async_get", lambda _hass: registry)
+
+    await coordinator.async_refresh()
+
+    assert coordinator.last_update_success
+    registry.async_get_device_by_identifier.assert_called_once_with(
+        (DOMAIN, DEVICE_ID), ENTRY_ID
+    )
+    if device_exists:
+        registry.async_update_device.assert_called_once_with(
+            "own-device", sw_version="V1.1.42"
+        )
+    else:
+        registry.async_update_device.assert_not_called()
+
+
 async def test_unchanged_version_writes_nothing(
     hass: MagicMock,
     entry: SimpleNamespace,
@@ -253,7 +290,7 @@ async def test_device_info_reports_the_live_version(
 
 
 async def test_entry_without_an_id_overwrites_nothing(
-    hass: MagicMock, entry: SimpleNamespace
+    hass: MagicMock, entry: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An entry with no id has no device to find, and must not raise."""
     registry = await _registry(hass)
@@ -263,8 +300,13 @@ async def test_entry_without_an_id_overwrites_nothing(
 
     # Spied, not replaced: the registry stays real, the spy only records that
     # it was consulted.
-    lookup = MagicMock(side_effect=registry.async_get_device)
-    registry.async_get_device = lookup  # type: ignore[method-assign]
+    lookup_name = (
+        "async_get_device_by_identifier"
+        if hasattr(registry, "async_get_device_by_identifier")
+        else "async_get_device"
+    )
+    lookup = MagicMock(side_effect=getattr(registry, lookup_name))
+    monkeypatch.setattr(registry, lookup_name, lookup)
 
     await coordinator.async_refresh()
 

@@ -620,7 +620,7 @@ make lint
 make test
 ```
 
-Formatting and lint passed. The full suite reported **1,414 passed, 12 warnings**
+Formatting and lint passed. The full suite reported **1,416 passed, 12 warnings**
 and no failures. The **206 Jupiter 2 tests** below are included in that total.
 
 | Module in `jupiter2/tests/` | Tests | Scope |
@@ -638,6 +638,12 @@ and no failures. The **206 Jupiter 2 tests** below are included in that total.
 The shared `tests/test_memory_units.py` adds nine cases for the MB/GB threshold,
 numeric conversion, existing registry suggestions, repeated updates and manual
 unit overrides. These are also included in the full-suite total.
+
+Firmware registry sync uses `async_get_device_by_identifier` with the owning
+config entry ID when available, as required by Home Assistant's
+[device registry migration](https://contributors.home-assistant.io/blog/2026/07/21/device-registry-single-config-entry/).
+Older supported versions retain their legacy lookup. The shared firmware tests
+cover both paths and ensure a missing device cannot update another entry's device.
 
 ## 7. Known limitations and remaining verification
 

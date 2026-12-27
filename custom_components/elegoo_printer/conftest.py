@@ -186,6 +186,7 @@ def entry(sample_printer: Printer) -> SimpleNamespace:
     ``entry.runtime_data.*``.
     """
     config_entry = SimpleNamespace(
+        entry_id="test-printer-entry",
         data=sample_printer.to_dict(),
         options={},
         title="Test Printer",

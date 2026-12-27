@@ -287,7 +287,11 @@ class ElegooDataUpdateCoordinator(DataUpdateCoordinator):
             )
             return
 
-        device_entry = registry.async_get_device(identifiers={(DOMAIN, identifier)})
+        if lookup := getattr(registry, "async_get_device_by_identifier", None):
+            device_entry = lookup((DOMAIN, identifier), entry.entry_id)
+        else:
+            # Home Assistant before 2026.8 has only the global lookup API.
+            device_entry = registry.async_get_device(identifiers={(DOMAIN, identifier)})
         if device_entry is None or device_entry.sw_version == live:
             return
 
