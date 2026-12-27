@@ -21,7 +21,7 @@ from custom_components.elegoo_printer.sdcp.models.enums import (
 
 
 @pytest.fixture
-async def cover(hass, monkeypatch):
+async def cover(hass, mock_image_http_client):
     """Use the real Jupiter history mapper and shared thumbnail decoder."""
     buffer = BytesIO()
     PillowImage.new("RGB", (116, 116), color="blue").save(buffer, format="JPEG")
@@ -51,7 +51,6 @@ async def cover(hass, monkeypatch):
     coordinator.last_update_success = True
     coordinator.config_entry.runtime_data.api = api
     coordinator.generate_unique_id.return_value = "jupiter_cover_image"
-    monkeypatch.setattr("homeassistant.components.image.get_async_client", MagicMock())
     entity = CoverImage(hass, coordinator, PRINTER_IMAGES[0])
     entity.hass = hass
     entity.entity_id = "image.jupiter_cover_image"

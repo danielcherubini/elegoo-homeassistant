@@ -112,7 +112,7 @@ class TestMachineStatusMapping:
 
 
 @pytest.mark.parametrize("code", [JUPITER5_PRINT_UNKNOWN2, JUPITER5_PRINT_WARNING])
-def test_warning_state_is_accepted_by_resin_sensor(code):
+def test_warning_state_is_accepted_by_resin_sensor(hass, code):
     """HA's enum validation must accept the mapped warning states."""
     coordinator = MagicMock()
     coordinator.data.status = JupiterStatusMapper.map_status(
@@ -124,7 +124,9 @@ def test_warning_state_is_accepted_by_resin_sensor(code):
         item for item in PRINTER_STATUS_RESIN if item.key == "print_status"
     )
     sensor = ElegooPrinterSensor(coordinator, description)
-    sensor.platform = MagicMock(default_language_platform_translations={})
+    platform = MagicMock(default_language_platform_translations={})
+    platform.platform_data.default_language_platform_translations = {}
+    sensor.add_to_platform_start(hass, platform, parallel_updates=None)
     assert sensor.device_class == SensorDeviceClass.ENUM
     assert sensor.state == "unrecognized"
 

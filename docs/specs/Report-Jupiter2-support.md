@@ -620,8 +620,27 @@ make lint
 make test
 ```
 
-Formatting and lint passed. The full suite reported **1,416 passed, 12 warnings**
-and no failures. The **206 Jupiter 2 tests** below are included in that total.
+Formatting and lint passed. Both CI environments were checked locally, with no
+failures:
+
+| Home Assistant | Python | Full-suite result |
+| --- | --- | --- |
+| 2025.4.0 (project pin) | 3.13.18 | 1,416 passed, 12 warnings |
+| 2026.12.3 (latest at verification) | 3.14.11 | 1,416 passed, 18 warnings |
+
+The latest-version run used an isolated virtual environment with the dependencies
+listed in `.github/workflows/test.yml` and invoked its Python interpreter with
+`-m pytest`. Running `make test` alone checks the project pin, not the latest HA
+compatibility job.
+
+Image tests patch the HTTP client factory in `ImageEntity.__module__`, so they
+work before and after HA moved the class into `image.entity`. Warning-state tests
+call `add_to_platform_start` before reading sensor state, allowing HA to populate
+the platform translation data. These fixture fixes address the six failures and
+26 setup errors previously seen in the latest-HA job without bypassing enum
+validation or changing production behavior.
+
+The **206 Jupiter 2 tests** below are included in both totals.
 
 | Module in `jupiter2/tests/` | Tests | Scope |
 | --- | ---: | --- |

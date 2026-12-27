@@ -14,6 +14,7 @@ from typing import Self
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
+from homeassistant.components.image import ImageEntity
 
 from custom_components.elegoo_printer.sdcp.models.printer import (
     Printer,
@@ -115,6 +116,15 @@ class FakeClientSession:
         websocket = FakeWebSocket(self._queued)
         self.websocket = websocket
         return websocket
+
+
+@pytest.fixture
+def mock_image_http_client(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Stub the image client's factory in the installed HA implementation module."""
+    factory = MagicMock()
+    # HA moved ImageEntity from image.__init__ to image.entity.
+    monkeypatch.setattr(f"{ImageEntity.__module__}.get_async_client", factory)
+    return factory
 
 
 @pytest.fixture

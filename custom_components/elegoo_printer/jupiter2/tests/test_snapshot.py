@@ -31,7 +31,7 @@ from custom_components.elegoo_printer.sdcp.models.enums import (
 
 
 @pytest.fixture
-def entry(monkeypatch):
+def entry(mock_image_http_client):
     """Set up a Jupiter 2 with its own camera and a stable machine ID."""
     coordinator = MagicMock()
     coordinator.last_update_success = True
@@ -44,7 +44,6 @@ def entry(monkeypatch):
     entry.runtime_data.api.printer.protocol_version = ProtocolVersion.V1
     entry.runtime_data.api.printer.transport_type = TransportType.JUPITER_HTTP
     entry.runtime_data.api.client = Jupiter2Client("192.0.2.1")
-    monkeypatch.setattr("homeassistant.components.image.get_async_client", MagicMock())
     return entry
 
 

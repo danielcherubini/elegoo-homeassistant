@@ -12,6 +12,7 @@ from custom_components.elegoo_printer.sdcp.models.enums import (
 )
 
 
+@pytest.mark.usefixtures("mock_image_http_client")
 @pytest.mark.parametrize(
     ("protocol", "transport", "expected_counts"),
     [
@@ -22,7 +23,7 @@ from custom_components.elegoo_printer.sdcp.models.enums import (
     ],
 )
 async def test_image_platform_capabilities(
-    hass, monkeypatch, protocol, transport, expected_counts
+    hass, protocol, transport, expected_counts
 ) -> None:
     """Add Jupiter covers and snapshots while preserving other printer behavior."""
     cover_count, snapshot_count = expected_counts
@@ -34,7 +35,6 @@ async def test_image_platform_capabilities(
     printer.protocol_version = protocol
     printer.transport_type = transport
     coordinator.generate_unique_id.side_effect = lambda key: f"printer_{key}"
-    monkeypatch.setattr("homeassistant.components.image.get_async_client", MagicMock())
     add = MagicMock()
     await image.async_setup_entry(hass, entry, add)
     covers = []
