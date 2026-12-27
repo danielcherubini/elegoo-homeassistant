@@ -77,6 +77,20 @@
           "external_ip": "Используется только встроенным прокси-сервером: адрес, который другие устройства должны использовать для доступа к нему. Оставьте пустым для автоматического определения адреса Home Assistant. Для Kubernetes/Docker или обратного прокси. Порты 3030 и 3031 добавляются автоматически.",
           "allow_printer_offline": "Завершить настройку, даже если принтер недоступен. Все сущности останутся в состоянии \"Unavailable\" (недоступно), пока его не включат, — вместо того чтобы интеграция сообщала о сбое настройки. Примечание: неверный IP-адрес или недоступный принтер будут тогда выглядеть так же, как выключенный."
         }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached.",
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
+        }
       }
     }
   },
@@ -143,6 +157,17 @@
         "description": "Не удалось прочитать серийный номер через прокси.\n\nВведите его вручную — он указан на этикетке под принтером и на самом принтере в Настройки → Сеть.",
         "data": {
           "serial": "Серийный номер"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     },

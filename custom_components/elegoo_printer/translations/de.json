@@ -77,6 +77,20 @@
           "external_ip": "Wird nur vom integrierten Proxy-Server verwendet: die Adresse, die andere Geräte verwenden sollen, um ihn zu erreichen. Leer lassen zur automatischen Erkennung der Home Assistant-Adresse. Für Kubernetes/Docker- oder Reverse-Proxy-Einrichtungen. Ports 3030 und 3031 werden automatisch angehängt.",
           "allow_printer_offline": "Einrichtung abschließen, auch wenn der Drucker nicht erreichbar ist. Alle Entitäten bleiben \"Unavailable\" (nicht verfügbar), bis er eingeschaltet wird, statt dass die Integration eine fehlgeschlagene Einrichtung meldet. Hinweis: Eine falsche IP-Adresse oder ein unerreichbarer Drucker sieht dann genauso aus wie ein ausgeschalteter."
         }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached.",
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
+        }
       }
     }
   },
@@ -143,6 +157,17 @@
         "description": "Die Seriennummer konnte nicht über den Proxy gelesen werden.\n\nGeben Sie sie manuell ein — sie ist auf dem Aufkleber unter dem Drucker und auf dem Drucker selbst unter Einstellungen → Netzwerk zu finden.",
         "data": {
           "serial": "Seriennummer"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     },

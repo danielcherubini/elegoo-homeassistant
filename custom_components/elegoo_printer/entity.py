@@ -64,7 +64,10 @@ class ElegooPrinterEntity(CoordinatorEntity[ElegooDataUpdateCoordinator]):
         # Build configuration URL
         configuration_url = None
         if device_ip:
-            if proxy_enabled:
+            transport_type = config_data.get("transport_type", "")
+            if transport_type == "jupiter_http":
+                configuration_url = f"http://{device_ip}:8080"
+            elif proxy_enabled:
                 # Use centralized proxy with MainboardID query parameter
                 external_ip = config_data.get(CONF_EXTERNAL_IP)
                 proxy_ip = PrinterData.get_local_ip(device_ip, external_ip)
