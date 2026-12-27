@@ -1,5 +1,5 @@
 blueprint:
-  name: Elegoo Printer Progress Notification (v8)
+  name: Elegoo Printer Progress Notification (v9)
   description: Sends notifications for printer progress, status changes, and error states.
   author: Daniel Cherubini
   homeassistant:
@@ -47,11 +47,12 @@ blueprint:
       name: Progress Notification Frequency
       description: >-
         Send a progress notification every N percent of completion.
-        10 notifies at 10%, 20%, 30%…100% (default). 1 = every percent.
+        10 notifies at 10%, 20%, 30%…100% (default). 1 = every percent. 0 = disabled.
       default: "10"
       selector:
         select:
           options:
+            - "0"
             - "1"
             - "2"
             - "5"
@@ -75,7 +76,8 @@ blueprint:
       selector:
         boolean:
 
-mode: single
+mode: queued
+max: 10
 max_exceeded: silent
 
 variables:
@@ -129,6 +131,8 @@ action:
       # Handle print progress notifications (triggered by percent_complete_entity changes)
       - conditions:
           - condition: template
+            value_template: "{{ percent_every | int != 0 }}"
+          - condition: template
             value_template: "{{ trigger.entity_id == percent_complete_entity }}"
           - condition: template
             value_template: "{{ states(percent_complete_entity) not in ['unknown', 'unavailable'] }}"
@@ -166,11 +170,14 @@ action:
                 interruption-level: passive
 
       # Handle print completion (triggered by print_status changes to complete OR percent_complete changes)
+      # Since #470 a slow idle poll can replay several print-status transitions in one
+      # tick, so by the time these conditions run the entity already holds the LAST
+      # replayed value and a complete -> idle pair would lose the notification: the
+      # status branch reads the trigger's own new state, the percent_complete branch
+      # has no to_state for the status entity and still reads it live.
       - conditions:
           - condition: template
             value_template: "{{ notify_device != '' }}"
-          - condition: template
-            value_template: "{{ states(print_status_entity) == 'complete' }}"
           - condition: or
             conditions:
               - condition: and
@@ -179,10 +186,14 @@ action:
                     value_template: "{{ trigger.entity_id == print_status_entity }}"
                   - condition: template
                     value_template: "{{ trigger.from_state.state != 'complete' }}"
+                  - condition: template
+                    value_template: "{{ trigger.to_state.state == 'complete' }}"
               - condition: and
                 conditions:
                   - condition: template
                     value_template: "{{ trigger.entity_id == percent_complete_entity }}"
+                  - condition: template
+                    value_template: "{{ states(print_status_entity) == 'complete' }}"
         sequence:
           - device_id: !input notify_device
             domain: mobile_app
@@ -202,6 +213,9 @@ action:
                 interruption-level: time-sensitive
 
       # Handle print status change notifications
+      # The same #470 replay race as the completion branch above: the status
+      # branch reads the trigger's own new state, not the live entity, which a
+      # batch of replayed transitions has already moved past.
       - conditions:
           - condition: template
             value_template: "{{ trigger.entity_id == print_status_entity }}"
@@ -211,14 +225,14 @@ action:
             value_template: "{{ enable_status_notifications }}"
           - condition: template
             value_template: >-
-              {{ states(print_status_entity) not in ['complete', 'stopped', 'stopping', 'idle', 'unknown', 'unavailable'] }}
+              {{ trigger.to_state.state not in ['complete', 'stopped', 'stopping', 'idle', 'unknown', 'unavailable'] }}
         sequence:
           - device_id: !input notify_device
             domain: mobile_app
             type: notify
             title: "Printer Status Update"
             message: >-
-              {% set status = states(print_status_entity) %}
+              {% set status = trigger.to_state.state %}
               {% set file_name = states(file_name_entity)|default('Unknown file', true) %}
               {% if status == 'homing' %}
                 🏠 Printer is homing

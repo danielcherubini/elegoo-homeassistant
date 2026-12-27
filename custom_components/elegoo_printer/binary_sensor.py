@@ -13,11 +13,12 @@ from .definitions import (
     PRINTER_ATTRIBUTES_BINARY_COMMON,
     PRINTER_ATTRIBUTES_BINARY_V3_ONLY,
     PRINTER_BINARY_STATUS_CANVAS,
+    PRINTER_BINARY_STATUS_JUPITER_LIGHT,
     PRINTER_BINARY_STATUS_RESIN_VAT_HEATER,
     ElegooPrinterBinarySensorEntityDescription,
 )
 from .entity import ElegooPrinterEntity
-from .sdcp.models.enums import PrinterType, ProtocolVersion
+from .sdcp.models.enums import PrinterType, ProtocolVersion, TransportType
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -53,6 +54,10 @@ async def async_setup_entry(
     # Vat heater specific binary sensors
     if printer_type == PrinterType.RESIN and printer.has_vat_heater:
         sensors.extend(PRINTER_BINARY_STATUS_RESIN_VAT_HEATER)
+
+    # Jupiter 2 chamber light (read-only; no local control endpoint)
+    if printer.transport_type == TransportType.JUPITER_HTTP:
+        sensors.extend(PRINTER_BINARY_STATUS_JUPITER_LIGHT)
 
     LOGGER.debug(
         f"Adding {len(sensors)} binary sensor entities for "

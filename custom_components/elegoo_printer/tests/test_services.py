@@ -124,7 +124,7 @@ class TestUpdateIpService:
             # fails here. TestCleanupFilesService pins the fourth by NAME and
             # index (test_async_setup_registers_cleanup_files_service), so the
             # count and the identity are both covered.
-            assert hass.services.async_register.call_count == 4
+            assert hass.services.async_register.call_count == 5
             args, kwargs = hass.services.async_register.call_args_list[0]
             assert args[0] == DOMAIN
             assert args[1] in (SERVICE_UPDATE_IP, "update_ip")

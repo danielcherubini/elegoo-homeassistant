@@ -67,7 +67,7 @@ Older networked models typically use MQTT. These are supported in **Beta**, mean
 
 * **Saturn Range** (e.g., Saturn 2, 3 Ultra)
 * **Mars Range** (e.g., Mars 3, 4 Ultra)
-* **Jupiter and Jupiter SE** (the original 6K models — this does **not** cover the [Jupiter 2](#-not-supported-yet), which is a different machine)
+* **Jupiter and Jupiter SE** (the original 6K models; the Jupiter 2 is a different machine — see [Jupiter 2](#-jupiter-2-elegoo5-http))
 
 **Known Limitations for MQTT:**
 * `Begin Time`, `End Time`, and `Cover Image` sensors will show "Unknown."
@@ -189,34 +189,74 @@ A few things to expect:
 
 See [CC2 Protocol Documentation](docs/CC2_PROTOCOL.md) for technical details.
 
-### ❌ Not supported (yet)
+### 🆕 Jupiter 2 (Elegoo5 HTTP)
 
-**Elegoo Jupiter 2.** This integration cannot connect to the Jupiter 2, and
-earlier versions of this page listed the "Jupiter Range" as supported, which
-wrongly implied it was. That entry now names the original Jupiter and Jupiter SE
-only — those use the documented older protocol, though note the Beta caveat above.
-If you bought a Jupiter 2 expecting support from what this page said, that was our
-error, not yours.
+The **Elegoo Jupiter 2** is a resin MSLA printer that speaks a plain HTTP/JSON
+LAN API on port 8080 (the "Elegoo5" protocol, reverse-engineered from the Lychee
+Slicer's `WifiElegoo5Printer` driver). It does **not** use SDCP, MQTT, or the
+Chitu controller board — the Jupiter 2 runs Elegoo's own silicon with a Linux
+userland and an HTTP server.
 
-The reason is not that we have not got round to it — it is that **nobody knows how
-the Jupiter 2 talks on the network.** Every Elegoo resin printer anyone has ever
-integrated (Mars, Saturn, the original Jupiter) uses a controller board whose
-protocol is published and unencrypted. The Jupiter 2 does not appear to use that
-board: it carries Elegoo's own silicon rather than the previous model's, it is the
-only Elegoo resin printer that no third-party project has ever communicated with,
-and Elegoo's own network SDK lists no resin printer at all.
+**Supported Models:**
+* **Elegoo Jupiter 2** (the 2023+ model, *not* the original Jupiter or Jupiter SE)
 
-It does accept prints over the local network — Elegoo documents that, and its
-slicer does it — but the protocol it uses to do so has never been captured or
-published, by us or by anyone else.
+**What works:**
+* Live status polling (machine state, print state, layers, elapsed/remaining time, filename)
+* Resin temperature sensors (vat temp, target temp, heater state — with °C/°F conversion)
+* Live camera (RTSP stream via the printer's `/api/printer/livecamera` endpoint; TCP transport by default for cross-subnet reliability, UDP optional in printer settings)
+* Chamber Snapshot for an on-demand still. Tap **1:1** when available to see the original pixels. Zoom with **+** and **−**, the mouse wheel or a pinch. Drag to pan and tap the percentage to reset.
+* File upload to the printer's local storage (`jupiter2_upload` service)
+* Print history with thumbnails (`/api/history`)
+* File listing (port 80 fallback when `/api/files` is unavailable)
+* File deletion (`/api/delete`)
 
-**What would change this:** a network capture from a Jupiter 2 owner. If you have
-one and are willing to record the traffic between your printer and your router
-while a print is sent to it, please comment on
-[#452](https://github.com/danielcherubini/elegoo-homeassistant/issues/452) — that
-single capture is the thing standing between this printer being supported and not.
-Until then, please don't open a new issue for it: the answer will be the same, and
-the one above is where the progress will appear.
+**Known limitations:**
+* **Print start / pause / stop crash the HTTP server** on firmware 01.00.02.25 (verified twice — the server disconnects and requires a reboot). Use the printer's touchscreen to start prints; the API is reliable for status, camera, upload, and history only. This may be fixed in a future firmware update.
+* No light control via local network (cloud-only through the Elegoo Matrix app; the `http::LightHandler` exists in the firmware binary but is not registered on the HTTP router)
+* No broadcast discovery — enter the printer's IP manually (Settings → Network → Device Info)
+* Wi-Fi only; no USB or Ethernet
+* Single-client binding — only one authenticated client at a time (Lychee, SatelLite, or this integration). If another app holds the binding, login fails with "IP already bound by \<ip\>". Status polling works without auth.
+
+**Setup:**
+1. On your printer: **Settings → Network** — note the IP address shown under Device Info
+2. In Home Assistant: **Settings → Devices & Services → Add Integration → Elegoo Printer**
+3. Choose "Enter IP manually" and type the printer's IP
+4. The integration will probe the printer over HTTP and walk you through the options
+
+**Uploading from your computer**
+
+Add a Manual card to your dashboard. For `entry_id`, open **Settings → Devices & Services → Elegoo Printer** and choose **Copy entry ID** from the Jupiter 2 entry's menu.
+
+```yaml
+type: custom:jupiter2-upload-card
+entry_id: "YOUR_JUPITER_2_ENTRY_ID"
+```
+
+Choose a `.goo` or `.ctb` file and click **Upload**. The card uses the original
+filename unless you enter another one. Printing stays off by default.
+Home Assistant needs temporary space for the file. The card sends up to 50 MiB
+at a time, and the service removes the temporary files after success or failure.
+Automations can still pass `file_path` to `elegoo_printer.jupiter2_upload` to
+read an existing file on the Home Assistant host. User-triggered host-path
+uploads require an administrator. Internal automations are also permitted.
+The resolved file must be inside a directory Home Assistant allows, and
+the original is preserved. For a dedicated print directory, add this under
+your existing `homeassistant:` configuration and restart Home Assistant.
+
+```yaml
+homeassistant:
+  allowlist_external_dirs:
+    - "/config/prints"
+```
+
+Allow only the print directory. Browser-selected uploads require no directory
+configuration.
+
+**Network Requirements:**
+- Printer and Home Assistant must be on the same network/subnet
+- Port 8080 (HTTP) must be accessible between HA and printer
+
+Protocol details are documented in [docs/research/elegoo-jupiter-2-connectivity.md](docs/research/elegoo-jupiter-2-connectivity.md).
 
 ---
 
@@ -244,6 +284,12 @@ The recommended way to install this integration is through the [Home Assistant C
 A printer that is normally powered down — off at the wall, or switched by a **smart plug** when it isn't printing — used to leave the integration stuck on **"Failed setup, will retry"** until it came back. Every printer's **options** now carry a **"Printer is often switched off"** checkbox for exactly that case. Tick it and setup finishes even when the printer can't be reached: the entities stay **"Unavailable"** rather than reporting a failed setup, and they return on their own **within a minute or so** (a couple of the 30-second polls) once the printer is powered on. It applies to **every supported printer type** (WebSocket, MQTT and Centauri Carbon 2), and you can tick it **while the printer is switched off** — no need to power it on just to change the setting. Saving the options reloads the entry straight away.
 
 **The trade-off:** with this option on, a **wrong IP address or an unreachable printer looks exactly like a switched-off one**. If a printer never comes back after you power it on, search the Home Assistant log for **`without a connection`** — the integration logs that line once, at setup, and it is your only clue that the address may simply be wrong.
+
+### Polling an idle printer
+
+A printer that is **doing something** — printing, pausing, levelling, homing, transferring a file — is checked **every 2 seconds**. A printer that is **idle** is now checked **every 30 seconds** by default, and that number is yours to change: **Settings → Devices & Services → Elegoo Printers → Options → Idle polling interval (seconds)**, anywhere from **5 to 3600 seconds**, and saving the options applies it **straight away** with no restart. It exists because an idle printer's temperature still drifts by hundredths of a degree, Home Assistant records every one of those changes, and a printer that does nothing all day can end up **dominating your recorder database**.
+
+**The trade-off:** everything we learn by asking is seen up to **one idle interval late** — a print you start, a new thumbnail, a finished print, and a printer you have just switched on are all noticed on the next poll. A printer whose status the integration can't read at all is treated as busy, so a printer we can't see never quietly slows down — but a **Centauri Carbon 2** that reports a status code this version doesn't recognise is read as **Idle**, and so is polled at the slow cadence. If a Carbon 2 looks stuck on **Idle**, or its progress lags after a firmware update, lower its idle interval.
 
 ### ⚠️ Firmware v1.1.29 Bug Notice
 Elegoo firmware **v1.1.29** contains a bug preventing remote control of lights and temperatures **while a print is in progress**. This is a firmware limitation; if you require these features during prints, consider using v1.1.25 if available for your model.

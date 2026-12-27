@@ -31,13 +31,15 @@
           "gcode_proxy_url": "URL proxy GCode (opzionale)",
           "gcode_printer_download": "Scarica il G-code dalla stampante",
           "proxy_host": "Host del proxy (opzionale)",
-          "allow_printer_offline": "La stampante è spesso spenta"
+          "allow_printer_offline": "La stampante è spesso spenta",
+          "idle_poll_interval": "Intervallo di controllo da inattiva (secondi)"
         },
         "data_description": {
           "gcode_proxy_url": "URL base del elegoo-printer-proxy (host, host:porta o URL http(s); se omesso lo schema viene usato http). Lasciare vuoto per disabilitare.",
           "gcode_printer_download": "Compila i sensori di filamento per slot leggendo dalla stampante il G-code di ogni stampa al termine della stampa. La stampante invia l'intero file. Ignorato se è impostato un URL proxy GCode.",
           "proxy_host": "Host di un proxy di trasferimento a cui connettersi (indirizzo IP o nome host). Lasciare vuoto per connettersi direttamente alla stampante. Quando impostato, il controllo MQTT, i caricamenti g-code e la fotocamera vengono instradati tramite il proxy.",
-          "allow_printer_offline": "Completa la configurazione anche quando la stampante non è raggiungibile. Tutte le entità restano \"Unavailable\" (non disponibili) finché non viene accesa, invece di segnalare una configurazione fallita. Nota: un indirizzo IP errato o una stampante irraggiungibile sembrano allora esattamente una stampante spenta."
+          "allow_printer_offline": "Completa la configurazione anche quando la stampante non è raggiungibile. Tutte le entità restano \"Unavailable\" (non disponibili) finché non viene accesa, invece di segnalare una configurazione fallita. Nota: un indirizzo IP errato o una stampante irraggiungibile sembrano allora esattamente una stampante spenta.",
+          "idle_poll_interval": "Ogni quanto controllare una stampante che non sta facendo nulla. Una stampante che stampa, mette in pausa, livella, si posiziona o trasferisce un file viene sempre controllata ogni 2 secondi. Un valore più alto tiene piccolo il database di Home Assistant, perché le temperature di una stampante inattiva variano di centesimi di grado e ogni variazione viene registrata; un valore più basso fa comparire prima una stampa appena iniziata."
         }
       },
       "mqtt_options": {
@@ -48,13 +50,15 @@
           "external_ip": "Indirizzo esterno (opzionale, per configurazioni di rete avanzate)",
           "mqtt_external_host": "Host del broker MQTT esterno (opzionale)",
           "mqtt_external_port": "Porta del broker MQTT esterno (opzionale)",
-          "allow_printer_offline": "La stampante è spesso spenta"
+          "allow_printer_offline": "La stampante è spesso spenta",
+          "idle_poll_interval": "Intervallo di controllo da inattiva (secondi)"
         },
         "data_description": {
           "external_ip": "Sovrascrivere l'indirizzo rilevato automaticamente con un indirizzo IP o nome host. Lasciare vuoto per la rilevazione automatica. Usare per configurazioni Kubernetes/Docker o quando dietro a un proxy inverso. Le porte 3030 e 3031 verranno aggiunte automaticamente.",
           "mqtt_external_host": "Indica un broker MQTT esistente (ad es. Mosquitto) invece di avviare quello integrato. Lasciare vuoto per usare il broker integrato.",
           "mqtt_external_port": "Porta del broker MQTT esterno specificato sopra. Il valore predefinito è 1883 se lasciato vuoto.",
-          "allow_printer_offline": "Completa la configurazione anche quando la stampante non è raggiungibile. Tutte le entità restano \"Unavailable\" (non disponibili) finché non viene accesa, invece di segnalare una configurazione fallita. Nota: un indirizzo IP errato o una stampante irraggiungibile sembrano allora esattamente una stampante spenta."
+          "allow_printer_offline": "Completa la configurazione anche quando la stampante non è raggiungibile. Tutte le entità restano \"Unavailable\" (non disponibili) finché non viene accesa, invece di segnalare una configurazione fallita. Nota: un indirizzo IP errato o una stampante irraggiungibile sembrano allora esattamente una stampante spenta.",
+          "idle_poll_interval": "Ogni quanto controllare una stampante che non sta facendo nulla. Una stampante che stampa, mette in pausa, livella, si posiziona o trasferisce un file viene sempre controllata ogni 2 secondi. Un valore più alto tiene piccolo il database di Home Assistant, perché le temperature di una stampante inattiva variano di centesimi di grado e ogni variazione viene registrata; un valore più basso fa comparire prima una stampa appena iniziata."
         }
       },
       "websocket_options": {
@@ -67,7 +71,8 @@
           "gcode_proxy_url": "URL proxy GCode (opzionale)",
           "gcode_printer_download": "Scarica il G-code dalla stampante",
           "external_ip": "Indirizzo esterno (opzionale, per configurazioni di rete avanzate)",
-          "allow_printer_offline": "La stampante è spesso spenta"
+          "allow_printer_offline": "La stampante è spesso spenta",
+          "idle_poll_interval": "Intervallo di controllo da inattiva (secondi)"
         },
         "data_description": {
           "proxy_enabled": "Instrada i comandi della stampante e lo streaming della telecamera attraverso una singola connessione in Home Assistant, aggirando il limite di connessioni simultanee della stampante.",
@@ -75,7 +80,22 @@
           "gcode_proxy_url": "URL base del elegoo-printer-proxy (host, host:porta o URL http(s). Se omesso lo schema viene usato HTTP). Lasciare vuoto per disabilitare.",
           "gcode_printer_download": "Compila i sensori di filamento per slot leggendo dalla stampante l'inizio e la fine del G-code di ogni stampa al termine della stampa. Una stampa interrotta prima della fine viene letta per intero. Ignorato se è impostato un URL proxy GCode.",
           "external_ip": "Usato solo dal server proxy integrato: l'indirizzo che altri dispositivi dovrebbero usare per raggiungerlo. Lasciare vuoto per rilevare automaticamente l'indirizzo di Home Assistant. Per configurazioni Kubernetes/Docker o proxy inverso. Le porte 3030 e 3031 vengono aggiunte automaticamente.",
-          "allow_printer_offline": "Completa la configurazione anche quando la stampante non è raggiungibile. Tutte le entità restano \"Unavailable\" (non disponibili) finché non viene accesa, invece di segnalare una configurazione fallita. Nota: un indirizzo IP errato o una stampante irraggiungibile sembrano allora esattamente una stampante spenta."
+          "allow_printer_offline": "Completa la configurazione anche quando la stampante non è raggiungibile. Tutte le entità restano \"Unavailable\" (non disponibili) finché non viene accesa, invece di segnalare una configurazione fallita. Nota: un indirizzo IP errato o una stampante irraggiungibile sembrano allora esattamente una stampante spenta.",
+          "idle_poll_interval": "Ogni quanto controllare una stampante che non sta facendo nulla. Una stampante che stampa, mette in pausa, livella, si posiziona o trasferisce un file viene sempre controllata ogni 2 secondi. Un valore più alto tiene piccolo il database di Home Assistant, perché le temperature di una stampante inattiva variano di centesimi di grado e ogni variazione viene registrata; un valore più basso fa comparire prima una stampa appena iniziata."
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "ip_address": "Printer IP Address",
+          "camera_enabled": "Enable the camera",
+          "allow_printer_offline": "Printer is often switched off",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "allow_printer_offline": "Set up even when the printer can't be reached.",
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     }
@@ -143,6 +163,17 @@
         "description": "Non è stato possibile leggere il numero di serie tramite il proxy.\n\nInseriscilo manualmente: è riportato sull'etichetta sotto la stampante e sulla stampante stessa in Impostazioni → Rete.",
         "data": {
           "serial": "Numero di serie"
+        }
+      },
+      "jupiter2_options": {
+        "title": "Jupiter 2 Options",
+        "description": "Configure your Jupiter 2 printer settings.",
+        "data": {
+          "camera_enabled": "Enable the camera",
+          "rtsp_transport": "Camera RTSP transport"
+        },
+        "data_description": {
+          "rtsp_transport": "TCP is the default and works reliably across subnets. Use UDP only if the printer and HA are on the same network segment (lower latency)."
         }
       }
     },
