@@ -746,6 +746,7 @@ class ElegooVideoStreamLifecycle(ElegooPrinterEntity):
             ):
                 # Already disabled by a concurrent call, or a viewer of ours
                 # arrived while we waited for the lock. Or the printer is not reachable:
+                # keep the flag
                 return
             try:
                 await self._printer_client.set_printer_video_stream(enable=False)

@@ -68,6 +68,7 @@ All notable changes to this project will be documented in this file.
 - Two printer entries that hold the **same IP address** — a duplicate left behind for a printer that was replaced, or a DHCP lease that moved between machines — no longer delete each other from the shared proxy registry. The registry is keyed by address, so unloading one entry used to deregister the other printer, and a printer with no registry entry stops being routed to and broadcast at by the proxy even though its own entry is live. The registration is now matched by mainboard id before anything is removed.
 - Setting up an entry that tolerates a switched-off printer no longer ends in a hard **Setup Error** if the tidy-up after the failed reachability test itself fails. That exit now tears the connection down the same way the other two tolerated exits do — errors there are expected when nothing answered, and used to escape setup as an unhandled exception.
 - The supported-printers list no longer implies the **Elegoo Jupiter 2** works. It listed the whole "Jupiter Range", which led at least one owner to try and fail to connect; the entry now names the original Jupiter and Jupiter SE, and a new **Not supported (yet)** section says plainly that the Jupiter 2 cannot be connected and why — nobody has ever captured the protocol it uses on the network, so there is nothing to implement against yet. Reported by @augustvitas in #452.
+- Camera video warnings no longer repeat while the printer is off.
 
 ### Breaking Changes
 
