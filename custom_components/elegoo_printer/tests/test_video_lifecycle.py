@@ -439,6 +439,19 @@ class TestVideoLifecycleMixin:
 
         _run(run())
 
+    def test_disable_stream_skips_and_keeps_flag_when_disconnected(self) -> None:
+        """Printer off: send no disable and keep the flag for reconnect."""
+
+        async def run() -> None:
+            client, _ = _make_client(connected=False)
+            subject = _VideoLifecycleSubject(client)
+            subject._stream_enabled = True
+            await subject._disable_stream()
+            client.set_printer_video_stream.assert_not_called()
+            assert subject._stream_enabled is True
+
+        _run(run())
+
     def test_disable_is_noop_when_not_enabled(self) -> None:
         """No command if the stream was never enabled."""
 

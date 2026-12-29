@@ -739,9 +739,13 @@ class ElegooVideoStreamLifecycle(ElegooPrinterEntity):
                 self._log_external_viewer_skip()
                 return
         async with self._video_toggle_lock():
-            if not self._stream_enabled or self._has_active_viewers():
+            if (
+                not self._stream_enabled
+                or self._has_active_viewers()
+                or (not self._printer_client.is_connected)
+            ):
                 # Already disabled by a concurrent call, or a viewer of ours
-                # arrived while we waited for the lock.
+                # arrived while we waited for the lock. Or the printer is not reachable:
                 return
             try:
                 await self._printer_client.set_printer_video_stream(enable=False)
