@@ -439,16 +439,32 @@ class TestVideoLifecycleMixin:
 
         _run(run())
 
-    def test_disable_stream_skips_and_keeps_flag_when_disconnected(self) -> None:
-        """Printer off: send no disable and keep the flag for reconnect."""
+    def test_disable_stream_skips_and_keeps_flag_when_disconnected(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Printer off: watchdog stays quiet and disables after reconnect."""
 
         async def run() -> None:
             client, _ = _make_client(connected=False)
             subject = _VideoLifecycleSubject(client)
             subject._stream_enabled = True
-            await subject._disable_stream()
+            with caplog.at_level(
+                logging.WARNING, logger="custom_components.elegoo_printer"
+            ):
+                await subject._idle_watchdog_tick()
+                await subject._idle_watchdog_tick()
             client.set_printer_video_stream.assert_not_called()
             assert subject._stream_enabled is True
+            assert not [
+                record
+                for record in caplog.records
+                if record.levelno >= logging.WARNING
+                and record.name == "custom_components.elegoo_printer"
+            ]
+            client.is_connected = True
+            await subject._idle_watchdog_tick()
+            client.set_printer_video_stream.assert_called_once_with(enable=False)
+            assert subject._stream_enabled is False
 
         _run(run())
 
